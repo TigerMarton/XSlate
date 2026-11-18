@@ -145,6 +145,7 @@ In addition to **PLAY NEARBY** multiplayer games, readers can exchange books and
 | **Underhand**    | The 2017 cult card game: bribe, sacrifice, dodge the police, summon a god.   |
 | **Wordle**       | Six guesses for the day's word, with every past day in an archive.           |
 | **Tabletop**     | 10 classic board, tile & dice games plus a virtual sandbox, solo/2P/nearby.  |
+| **EinkBoy**      | Game Boy & Game Boy Color emulator for `.gb`/`.gbc` ROMs on your SD card.    |
 
 ### Tabletop Suite
 
