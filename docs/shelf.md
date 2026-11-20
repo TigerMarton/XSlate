@@ -302,19 +302,25 @@ Seven things this cost, each of which was wrong in a draft:
 ### The file, and the two units
 
 The set lives in `/.crosspoint/shelf-hidden.cfg`, beside `shelf.cfg` and
-`player.cfg`, one item TITLE per line, only the hidden ones. So the ordinary
-file is absent or empty and the ordinary parse is nothing at all.
+`player.cfg`, one entry per line. Bare titles hide items that show by default,
+while items marked `hiddenByDefault` in `Shelf.cpp` (such as `EINKBOY`) stay
+hidden until the user checks them in the folder chooser, which writes `+TITLE`
+(for example `+EINKBOY`) so opt-in visibility persists across reboots and
+upgrades. Only overrides from each item's compiled default are written, so a
+fresh card needs no file at all.
 
 **Titles, not row indices**, for the reason the wake-resume already learned:
 indices move whenever a game is added, this card outlives firmware updates, and
 an index would hide a DIFFERENT game after the next release with nobody able to
-say why. A title in the file that matches no item today is KEPT on save, so a
-build that does not know about a game is not the reason the build after it
-forgets that the game was hidden. Everything else is dropped quietly -- blank
-lines, whitespace, a stray carriage return, a duplicate, a line longer than any
-title can be, anything past `MAX_HIDDEN` -- because there is nothing anybody
-could do about any of it, and because the whole format fails OPEN: a file that
-is missing, short, truncated or full of junk shows everything.
+say why. An entry in the file that matches no item today (including `+TITLE` on
+an older build) is KEPT on save, so a build that does not know about a game is
+not the reason the build after it forgets its visibility. Everything else is
+dropped quietly -- blank lines, whitespace, a stray carriage return, a duplicate,
+a line longer than any title can be (or `MAX_ITEM_TITLE + 1` for `+TITLE`),
+anything past `MAX_HIDDEN` -- because there is nothing anybody could do about
+any of it, and because the whole format fails OPEN for standard items: a file
+that is missing, short, truncated or full of junk shows everything except items
+explicitly marked `hiddenByDefault`.
 
 **A row is not an item, and the conversion is one named thing.** The card stores
 the ITEM the folder was standing on; `shelf::resumeRowIn()` answers in SHOWN

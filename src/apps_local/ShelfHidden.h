@@ -9,13 +9,18 @@
 // a host test must be able to reach without a device. See
 // host-tests/shelfhidden/.
 //
-// The file is /.crosspoint/shelf-hidden.cfg and is one item TITLE per line:
+// The file is /.crosspoint/shelf-hidden.cfg and has one entry per line:
 //
 //   MINESWEEPER
 //   XKCD
+//   +EINKBOY
 //
-// Only the hidden ones are written, so the common file is empty or absent and
-// the common parse is nothing at all.
+// Bare titles hide items that show by default. A leading `+` marks an item
+// that hides by default (such as `EINKBOY`) as explicitly shown by the user, so
+// opt-in visibility survives reboots and upgrades cleanly in the same file,
+// while older firmware treats `+TITLE` as an unknown line and preserves it.
+// Only overrides from each item's compiled default are written, so a fresh card
+// still needs no file at all.
 //
 // Keyed by TITLE and not by row index, for the reason the wake-resume already
 // learned: indices move whenever a game is added or removed, and this card
@@ -50,10 +55,11 @@ namespace shelf {
 class HiddenSet {
  public:
   bool contains(const char* title) const;
+  bool isHidden(const char* title, bool hiddenByDefault = false) const;
 
   // Hide or show `title`. Returns true when the set actually changed, which is
   // what keeps a no-op tap from writing to a card with a finite erase count.
-  bool set(const char* title, bool hidden);
+  bool set(const char* title, bool hidden, bool hiddenByDefault = false);
 
   size_t size() const { return titles_.size(); }
   const std::string& at(const size_t index) const { return titles_[index]; }
@@ -99,27 +105,38 @@ std::string formatHidden(const HiddenSet& set);
 // ---------------------------------------------------------------------------
 
 // How many of `count` items are on the list.
-template <typename TitleAt>
-int shownCountIn(const HiddenSet& hidden, const int count, TitleAt titleAt) {
+template <typename TitleAt, typename HiddenByDefaultAt>
+int shownCountIn(const HiddenSet& hidden, const int count, TitleAt titleAt, HiddenByDefaultAt hiddenByDefaultAt) {
   int shown = 0;
   for (int i = 0; i < count; ++i) {
-    if (!hidden.contains(titleAt(i))) ++shown;
+    if (!hidden.isHidden(titleAt(i), hiddenByDefaultAt(i))) ++shown;
   }
   return shown;
 }
 
+template <typename TitleAt>
+int shownCountIn(const HiddenSet& hidden, const int count, TitleAt titleAt) {
+  return shownCountIn(hidden, count, titleAt, [](const int) { return false; });
+}
+
 // The item at shown row `row`, or -1 when the list is not that long. The one
 // place a row becomes an item.
-template <typename TitleAt>
-int shownItemIn(const HiddenSet& hidden, const int count, const int row, TitleAt titleAt) {
+template <typename TitleAt, typename HiddenByDefaultAt>
+int shownItemIn(const HiddenSet& hidden, const int count, const int row, TitleAt titleAt,
+                HiddenByDefaultAt hiddenByDefaultAt) {
   if (row < 0) return -1;
   int seen = 0;
   for (int i = 0; i < count; ++i) {
-    if (hidden.contains(titleAt(i))) continue;
+    if (hidden.isHidden(titleAt(i), hiddenByDefaultAt(i))) continue;
     if (seen == row) return i;
     ++seen;
   }
   return -1;
+}
+
+template <typename TitleAt>
+int shownItemIn(const HiddenSet& hidden, const int count, const int row, TitleAt titleAt) {
+  return shownItemIn(hidden, count, row, titleAt, [](const int) { return false; });
 }
 
 // How many shown items sit BEFORE item `item` -- which is the shown row of
@@ -131,14 +148,20 @@ int shownItemIn(const HiddenSet& hidden, const int count, const int row, TitleAt
 // job and is the same rule a folder that SHRANK already uses: pin to the last
 // row, not back to the top. Two rules, one each, rather than two clamps that
 // have to agree.
-template <typename TitleAt>
-int shownRowForIn(const HiddenSet& hidden, const int count, const int item, TitleAt titleAt) {
+template <typename TitleAt, typename HiddenByDefaultAt>
+int shownRowForIn(const HiddenSet& hidden, const int count, const int item, TitleAt titleAt,
+                  HiddenByDefaultAt hiddenByDefaultAt) {
   if (item <= 0) return 0;
   int before = 0;
   for (int i = 0; i < item && i < count; ++i) {
-    if (!hidden.contains(titleAt(i))) ++before;
+    if (!hidden.isHidden(titleAt(i), hiddenByDefaultAt(i))) ++before;
   }
   return before;
+}
+
+template <typename TitleAt>
+int shownRowForIn(const HiddenSet& hidden, const int count, const int item, TitleAt titleAt) {
+  return shownRowForIn(hidden, count, item, titleAt, [](const int) { return false; });
 }
 
 }  // namespace shelf

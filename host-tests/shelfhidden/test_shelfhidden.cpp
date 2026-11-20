@@ -239,6 +239,47 @@ void testAnEmptyFolderHasNoRows() {
   check(shelf::shownRowForIn(all, kGames, 3, titles) == 0, "and every item is before row 0");
 }
 
+void testHiddenByDefaultOptInPersists() {
+  const char* const reg[3] = {"CHESS", "EINKBOY", "SUDOKU"};
+  const bool defaults[3] = {false, true, false};
+  auto regTitle = [&](const int i) { return reg[i]; };
+  auto regDefault = [&](const int i) { return defaults[i]; };
+
+  shelf::HiddenSet set;
+  check(set.isHidden("EINKBOY", true), "hiddenByDefault item is hidden on an empty file");
+  check(!set.isHidden("CHESS", false), "normal item is visible on an empty file");
+  checkEqual(static_cast<size_t>(shelf::shownCountIn(set, 3, regTitle, regDefault)), 2,
+             "default-hidden item excluded from initial shownCount");
+  check(shelf::shownItemIn(set, 3, 1, regTitle, regDefault) == 2, "row 1 skips default-hidden EINKBOY to SUDOKU");
+  check(shelf::shownRowForIn(set, 3, 2, regTitle, regDefault) == 1, "SUDOKU sits at shown row 1");
+
+  check(!set.set("EINKBOY", true, true), "re-hiding a default-hidden item changes nothing");
+  check(set.set("EINKBOY", false, true), "enabling a default-hidden item is a change");
+  check(!set.set("EINKBOY", false, true), "enabling it again changes nothing");
+  check(!set.isHidden("EINKBOY", true), "enabled default-hidden item is visible");
+  checkEqual(static_cast<size_t>(shelf::shownCountIn(set, 3, regTitle, regDefault)), 3,
+             "all 3 items visible once enabled");
+
+  const std::string saved = shelf::formatHidden(set);
+  check(saved == "+EINKBOY\n", "opt-in marker is serialized as +TITLE");
+  const shelf::HiddenSet reloaded = parsed(saved.c_str());
+  check(!reloaded.isHidden("EINKBOY", true), "opt-in survives format/parse reload");
+  check(!reloaded.isHidden("CHESS", false), "opt-in for one item does not affect others");
+
+  // Re-hiding drops the override and returns cleanly to default-hidden.
+  shelf::HiddenSet toggledOff = reloaded;
+  check(toggledOff.set("EINKBOY", true, true), "hiding an enabled default-hidden item is a change");
+  check(toggledOff.isHidden("EINKBOY", true), "toggled-off item is hidden again");
+  check(shelf::formatHidden(toggledOff).empty(), "file clears when only default state remains");
+
+  // Corrupt or bare '+' line does not enable anything.
+  const shelf::HiddenSet barePlus = parsed("+\n+ EINKBOY\n");
+  check(barePlus.isHidden("EINKBOY", true), "stray '+' or mismatched token does not show EINKBOY");
+  const std::string exactMax(shelf::MAX_ITEM_TITLE, 'Z');
+  const shelf::HiddenSet maxOverride = parsed(("+" + exactMax + "\n").c_str());
+  check(!maxOverride.isHidden(exactMax.c_str(), true), "max-length +TITLE opt-in survives parse");
+}
+
 }  // namespace
 
 int main() {
@@ -255,6 +296,7 @@ int main() {
   testHidingShiftsTheRowsThatFollow();
   testAHiddenItemResumesOnTheNextSurvivor();
   testAnEmptyFolderHasNoRows();
+  testHiddenByDefaultOptInPersists();
 
   std::printf("%d checks, %d failed\n", checks, failures);
   return failures == 0 ? 0 : 1;

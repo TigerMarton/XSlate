@@ -82,7 +82,7 @@ constexpr shelf::Item kGames[] = {
     {"UNDERHAND", &icon_underhand_32, &UnderhandActivity::create},
     {"WORDLE", &icon_wordle_32, &WordleActivity::create},
     {"TABLETOP", &icon_tabletop_32, &TabletopActivity::create},
-    {"EINKBOY", &icon_einkboy_32, &EinkBoyActivity::create},
+    {"EINKBOY", &icon_einkboy_32, &EinkBoyActivity::create, true},
 };
 constexpr shelf::Item kApps[] = {
     {"STUDY", &icon_study_32, &StudyActivity::create},
@@ -378,16 +378,21 @@ bool openItem(const int folder, const int item, GfxRenderer& renderer, MappedInp
   return true;
 }
 
-// A folder's titles, by row, for the conversions in ShelfHidden.h.
+// A folder's titles and default-visibility flags, by row, for the conversions in ShelfHidden.h.
 auto titlesOf(const int folder) {
   return [folder](const int i) { return kFolders[folder].items[i].title; };
+}
+
+auto defaultsOf(const int folder) {
+  return [folder](const int i) { return kFolders[folder].items[i].hiddenByDefault; };
 }
 
 bool isHidden(const int folder, const int item) {
   if (folder < 0 || folder >= kFolderCount) return false;
   if (item < 0 || item >= kFolders[folder].count) return false;
   ensureHiddenLoaded();
-  return hiddenItems.contains(kFolders[folder].items[item].title);
+  const Item& entry = kFolders[folder].items[item];
+  return hiddenItems.isHidden(entry.title, entry.hiddenByDefault);
 }
 
 void setHidden(const int folder, const int item, const bool hide) {
@@ -400,8 +405,9 @@ void setHidden(const int folder, const int item, const bool hide) {
     return;
   }
   ensureHiddenLoaded();
-  if (!hiddenItems.set(kFolders[folder].items[item].title, hide)) return;
-  LOG_INF("SHELF", "%s is now %s", kFolders[folder].items[item].title, hide ? "hidden" : "shown");
+  const Item& entry = kFolders[folder].items[item];
+  if (!hiddenItems.set(entry.title, hide, entry.hiddenByDefault)) return;
+  LOG_INF("SHELF", "%s is now %s", entry.title, hide ? "hidden" : "shown");
   saveHiddenItems();
 }
 
@@ -411,19 +417,19 @@ void setHidden(const int folder, const int item, const bool hide) {
 int shownCount(const int folder) {
   if (folder < 0 || folder >= kFolderCount) return 0;
   ensureHiddenLoaded();
-  return shownCountIn(hiddenItems, kFolders[folder].count, titlesOf(folder));
+  return shownCountIn(hiddenItems, kFolders[folder].count, titlesOf(folder), defaultsOf(folder));
 }
 
 int shownItem(const int folder, const int row) {
   if (folder < 0 || folder >= kFolderCount) return -1;
   ensureHiddenLoaded();
-  return shownItemIn(hiddenItems, kFolders[folder].count, row, titlesOf(folder));
+  return shownItemIn(hiddenItems, kFolders[folder].count, row, titlesOf(folder), defaultsOf(folder));
 }
 
 int shownRowFor(const int folder, const int item) {
   if (folder < 0 || folder >= kFolderCount) return 0;
   ensureHiddenLoaded();
-  return shownRowForIn(hiddenItems, kFolders[folder].count, item, titlesOf(folder));
+  return shownRowForIn(hiddenItems, kFolders[folder].count, item, titlesOf(folder), defaultsOf(folder));
 }
 
 void autostartFromEnv(GfxRenderer& renderer, MappedInputManager& mappedInput) {
