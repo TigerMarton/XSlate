@@ -48,9 +48,8 @@ int coverWidth = 0;
 
 void RoundedRaffTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* title, const char* subtitle,
                                   const bool backButton) const {
-  // fork-local seam: an untitled band (Home with no book open) still carries
-  // the battery, as every other theme's does. Returning early left the top of
-  // Home blank.
+  // Keep the status indicators on Home as well as titled screens. The
+  // RoundedRaff cover and menu still own only the area below this band.
   BaseTheme::drawHeader(renderer, rect, title, subtitle, backButton);
 }
 
