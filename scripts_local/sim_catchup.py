@@ -706,6 +706,20 @@ def main(env):
         marker="displayBufferOverlapped",
     )
     patch(
+        src / "HalDisplay.h",
+        "  const char* controllerName() const;",
+        "  const char* controllerName() const;\n"
+        "  uint32_t maxGameSpiHz() const { return 20000000u; }\n"
+        "  bool supportsPulseDrive() const { return false; }\n"
+        "  bool pulseScan(const uint8_t*, const uint8_t*, uint16_t, uint16_t, uint16_t, uint16_t, uint8_t, bool) {\n"
+        "    return false;\n"
+        "  }\n"
+        "  void pulseFinish() {}\n"
+        "  void endPulseDrive() {}",
+        "HalDisplay pulse-drive stubs (host simulator)",
+        marker="supportsPulseDrive",
+    )
+    patch(
         src / "SecureHttpClient.h",
         "  std::string getHeader(const std::string& name) const { return http_.getHeader(name); }",
         "  std::string getHeader(const std::string& name) const { return http_.getHeader(name); }\n"

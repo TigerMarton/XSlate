@@ -96,6 +96,8 @@ class EinkBoyActivity final : public Activity {
   static constexpr uint64_t EMULATION_FRAME_PERIOD_US = 16743ULL;
   static constexpr uint64_t DISPLAY_PERIOD_US = 250000ULL;
   static constexpr uint64_t FAST_DISPLAY_PERIOD_US = 35000ULL;
+  static constexpr uint64_t PULSE_DISPLAY_PERIOD_US = 25000ULL;
+  static constexpr uint64_t PULSE_IDLE_SETTLE_US = 350000ULL;
   static constexpr uint64_t AUTOSAVE_PERIOD_US = 60000000ULL;
   static constexpr uint64_t CLEAN_PERIOD_US = 60000000ULL;
   static constexpr uint8_t MAX_CATCH_UP_FRAMES = 4;
@@ -142,6 +144,18 @@ class EinkBoyActivity final : public Activity {
   uint8_t* cartRam = nullptr;
   size_t cartRamSize = 0;
   uint8_t* frameBuffers[2] = {nullptr, nullptr};
+  uint8_t* lastDrawnSource = nullptr;
+  bool lastDrawnSourceValid = false;
+  uint8_t* pulseScreen = nullptr;
+  uint8_t* pulseDrive = nullptr;
+  uint8_t* pulseUnsettledMask = nullptr;
+  uint8_t* pulseEchoMask = nullptr;
+  size_t pulseBufferBytes = 0;
+  bool pulseScreenValid = false;
+  bool pulseSettled = true;
+  uint64_t lastPulseUs = 0;
+  std::atomic<bool> pulseSettleDue{false};
+  bool menuScrubPending = false;
   uint8_t writeFrame = 0;
   std::atomic<uint8_t> readyFrame{0xFF};
   std::atomic<uint8_t> renderFrame{0xFF};
@@ -241,6 +255,9 @@ class EinkBoyActivity final : public Activity {
   void rotatePlayingLayout();
   void applyRefreshPreset();
   void resetDisplayTuning();
+  bool pulseModeActive() const;
+  bool submitPulseFrame();
+  void freePulseBuffers();
   void logPerformanceIfDue(uint64_t nowUs);
 
   bool loadRom();
@@ -253,8 +270,9 @@ class EinkBoyActivity final : public Activity {
   bool shouldDrawFrame(uint64_t nowUs) const;
   void noteFrameConsumed();
   void publishCompletedFrame();
+  enum class DrawStatus : uint8_t { Drawn, Unchanged, NoFrame };
   void releaseRenderedFrame();
-  void drawGameFrame();
+  DrawStatus drawGameFrame(bool forceRedraw);
   void drawGameControls();
 
   static uint8_t romRead(gb_s* state, uint_fast32_t addr);

@@ -165,14 +165,16 @@ void testSettingsAndButtons() {
 
   Settings s;
   s.layout = 1;
-  s.refresh = 2;
+  s.refresh = 3;
   s.touchControls = 0;
   s.showGameTitle = 0;
   s.upAction = ButtonAction::GbStart;
   s.downAction = ButtonAction::Rotate;
   s.confirmAction = ButtonAction::GbB;
-  s.ditherMode = 1;
+  s.ditherMode = 2;
   s.autoClean = 1;
+  s.scaleMode = 1;
+  s.spiClock = 1;
 
   uint8_t buf[kSettingsBinarySize] = {};
   CHECK(serializeSettings(s, buf, sizeof(buf)) == kSettingsBinarySize);
@@ -180,14 +182,16 @@ void testSettingsAndButtons() {
   Settings decoded;
   CHECK(deserializeSettings(buf, sizeof(buf), decoded));
   CHECK(decoded.layout == 1);
-  CHECK(decoded.refresh == 2);
+  CHECK(decoded.refresh == 3);
   CHECK(decoded.touchControls == 0);
   CHECK(decoded.showGameTitle == 0);
   CHECK(decoded.upAction == ButtonAction::GbStart);
   CHECK(decoded.downAction == ButtonAction::Rotate);
   CHECK(decoded.confirmAction == ButtonAction::GbB);
-  CHECK(decoded.ditherMode == 1);
+  CHECK(decoded.ditherMode == 2);
   CHECK(decoded.autoClean == 1);
+  CHECK(decoded.scaleMode == 1);
+  CHECK(decoded.spiClock == 1);
 
   // Out-of-range button action falls back cleanly without UB.
   buf[9] = 250;
@@ -268,6 +272,36 @@ void testLayoutAndDither() {
                                   /*orderedDither=*/true));
   const size_t cgbTailOffset = static_cast<size_t>(land.gameY + 20 * land.scale) * 100 + (land.gameX >> 3) + 20;
   CHECK(std::memcmp(&panelA[cgbTailOffset], &panelB[cgbTailOffset], 30) == 0);
+
+  // 2X scale layout and high-contrast 1-BPP threshold mode (DMG & CGB).
+  const GameLayout port2x = computeGameLayout(480, 800, true, 2);
+  const GameLayout land2x = computeGameLayout(800, 480, false, 2);
+  CHECK(port2x.scale == 2 && port2x.gameW == 320 && port2x.gameH == 288 && (port2x.gameY & 7) == 0);
+  CHECK(land2x.scale == 2 && land2x.gameW == 320 && land2x.gameH == 288 && (land2x.gameX & 7) == 0);
+
+  // DMG 1-BPP: shade 1 -> solid white (0xFF), shade 2 -> solid black (0x00).
+  std::vector<uint8_t> dmgLight(kFrameBytes, 1);
+  std::vector<uint8_t> dmgDark(kFrameBytes, 2);
+  std::fill(panelA.begin(), panelA.end(), 0x00);
+  std::fill(panelB.begin(), panelB.end(), 0xFF);
+  CHECK(drawDmgPortrait(dmgLight.data(), panelA.data(), port2x.gameX, port2x.gameY, port2x.gameW, port2x.gameH,
+                        port2x.scale, 100, 800, 480, /*stableDither=*/false, /*thresholdOnly=*/true));
+  CHECK(drawDmgLandscape(dmgDark.data(), panelB.data(), land2x.gameX, land2x.gameY, land2x.gameW, land2x.scale, 100,
+                         800, 480, /*stableDither=*/false, /*thresholdOnly=*/true));
+  CHECK(panelA[static_cast<size_t>(480 - 1 - port2x.gameX) * 100 + (port2x.gameY >> 3)] == 0xFF);
+  CHECK(panelB[static_cast<size_t>(land2x.gameY) * 100 + (land2x.gameX >> 3)] == 0x00);
+
+  // CGB 1-BPP: lum 128 -> solid white (0xFF), lum 127 -> solid black (0x00).
+  std::vector<uint8_t> cgbWhite(kFrameBytes, 128);
+  std::vector<uint8_t> cgbBlack(kFrameBytes, 127);
+  std::fill(panelA.begin(), panelA.end(), 0x00);
+  std::fill(panelB.begin(), panelB.end(), 0xFF);
+  CHECK(cgbdither::cgbDitherFrame(cgbWhite.data(), panelA.data(), port.gameX, port.gameY, port.scale, 100, 480, true,
+                                  /*orderedDither=*/false, /*thresholdOnly=*/true));
+  CHECK(cgbdither::cgbDitherFrame(cgbBlack.data(), panelB.data(), land.gameX, land.gameY, land.scale, 100, 480, false,
+                                  /*orderedDither=*/false, /*thresholdOnly=*/true));
+  CHECK(panelA[static_cast<size_t>(480 - 1 - port.gameX) * 100 + (port.gameY >> 3)] == 0xFF);
+  CHECK(panelB[static_cast<size_t>(land.gameY) * 100 + (land.gameX >> 3)] == 0x00);
 }
 
 void testEmulatorSmoke() {

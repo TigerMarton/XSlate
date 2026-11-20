@@ -15700,8 +15700,28 @@ int main() {
     }
     CHECK(setScreen.target.drew("SETTINGS"));
     CHECK(setScreen.target.drew("UP BUTTON"));
+    CHECK(!setScreen.target.drew("SPI CLOCK"));
     CHECK(setScreen.has(einkboyui::ActionSettingRow));
     CHECK(setScreen.has(einkboyui::ActionCloseSettings));
+  }
+  {
+    einkboyui::SettingsModel set;
+    set.fromGame = true;
+    set.pulseSupported = true;
+    set.highSpiSupported = true;
+    set.settings.refresh = 3;
+    set.selected = static_cast<int>(einkboyui::SettingRow::RefreshMode);
+    Rendered setScreen;
+    {
+      const fui::DeviceContext ctx = device();
+      const fui::InputSnapshot noInput{};
+      toybox::Frame frame(setScreen.target, ctx, noInput, setScreen.interactions);
+      toybox::Screen screen(frame, toybox::themeTokens());
+      einkboyui::buildSettings(screen, set);
+    }
+    CHECK(setScreen.target.drew("SPI CLOCK"));
+    CHECK(setScreen.target.drew("PULSE"));
+    CHECK(setScreen.target.drew("WARNING: PULSE (~10+ FPS) HAS LOWER CONTRAST & GHOSTING"));
   }
   {
     einkboyui::NoticeModel notice;

@@ -76,6 +76,12 @@ class HalDisplay {
   void setFastRefreshDuScale(uint8_t percent);
   void setFastRefreshDiffWindow(bool on);
   void setDisplaySpiHz(uint32_t hz);
+  uint32_t maxGameSpiHz() const;
+  bool supportsPulseDrive() const;
+  bool pulseScan(const uint8_t* target, const uint8_t* drive, uint16_t row0, uint16_t row1, uint16_t byte0,
+                 uint16_t byte1, uint8_t frames, bool wait);
+  void pulseFinish();
+  void endPulseDrive();
   bool lastRefreshTimings(uint32_t out[8]) const;
   // True when displayBufferAsync() genuinely overlaps (panel driver defers);
   // false where it falls back to a blocking refresh.

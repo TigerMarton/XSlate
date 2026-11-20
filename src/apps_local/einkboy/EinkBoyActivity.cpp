@@ -215,25 +215,37 @@ void EinkBoyActivity::render(RenderLock&&) {
     if (!romInitialized.load(std::memory_order_acquire)) return;
 
     const bool cleaning = fullRefreshDue.exchange(false, std::memory_order_acq_rel);
+    const bool settlingPulse = pulseSettleDue.exchange(false, std::memory_order_acq_rel);
     const uint16_t batteryPercent = powerManager.getBatteryPercentage();
-    const uint32_t chrome = static_cast<uint32_t>(physicalJoypadMask | touchJoypadMask) |
-                            (static_cast<uint32_t>(activeTouch) << 8) | (portrait ? 0x10000u : 0u) |
-                            (settings.touchControls ? 0x20000u : 0u) | (settings.showGameTitle ? 0x40000u : 0u) |
+    const uint32_t touchMask =
+        settings.touchControls
+            ? (static_cast<uint32_t>(physicalJoypadMask | touchJoypadMask) | (static_cast<uint32_t>(activeTouch) << 8))
+            : 0u;
+    const uint32_t chrome = touchMask | (portrait ? 0x10000u : 0u) | (settings.touchControls ? 0x20000u : 0u) |
+                            (settings.showGameTitle ? 0x40000u : 0u) |
                             (static_cast<uint32_t>(batteryPercent & 0x7FU) << 20);
     const bool redrawChrome = cleaning || chrome != chromeKey;
-    const bool overlapped = !cleaning && settings.refresh <= 1;
-    if (!overlapped || redrawChrome) {
+    const bool pulseMode = pulseModeActive();
+    const bool overlapped = !cleaning && !pulseMode && (settings.refresh <= 1);
+    if (cleaning || (pulseMode && !pulseScreenValid) || (!pulseMode && (redrawChrome || !overlapped))) {
+      display.endPulseDrive();
       display.finishOverlapped();
       if (renderer.supportsAsyncRefresh()) {
         renderer.waitRefreshComplete();
       }
+      if (cleaning) pulseScreenValid = false;
     }
     if (redrawChrome) renderer.clearScreen(0xFF);
     const uint64_t tDraw0 = nowMicros();
-    drawGameFrame();
-    perfDrawUsTotal += static_cast<uint32_t>(nowMicros() - tDraw0);
-    ++perfDrawCount;
+    const DrawStatus drawStatus = drawGameFrame(redrawChrome);
+    if (drawStatus == DrawStatus::Drawn) {
+      perfDrawUsTotal += static_cast<uint32_t>(nowMicros() - tDraw0);
+      ++perfDrawCount;
+    }
     releaseRenderedFrame();
+    const bool doSettle =
+        pulseMode && settlingPulse && !pulseSettled && !redrawChrome && drawStatus != DrawStatus::Drawn;
+    if (!redrawChrome && drawStatus != DrawStatus::Drawn && !doSettle) return;
     if (redrawChrome) {
       drawGameControls();
       chromeKey = chrome;
@@ -242,6 +254,75 @@ void EinkBoyActivity::render(RenderLock&&) {
     if (cleaning) {
       display.finishOverlapped();
       renderer.displayBuffer(HalDisplay::HALF_REFRESH);
+      if (pulseMode && pulseScreen) {
+        const size_t n = std::min(pulseBufferBytes,
+                                  static_cast<size_t>(renderer.getDisplayWidthBytes()) * renderer.getDisplayHeight());
+        std::memcpy(pulseScreen, renderer.getFrameBuffer(), n);
+        if (pulseUnsettledMask) std::memset(pulseUnsettledMask, 0, pulseBufferBytes);
+        if (pulseEchoMask) std::memset(pulseEchoMask, 0, pulseBufferBytes);
+        pulseScreenValid = true;
+        pulseSettled = true;
+      }
+    } else if (doSettle) {
+      if (pulseScreen && pulseDrive && pulseUnsettledMask) {
+        const int panelBytes = renderer.getDisplayWidthBytes();
+        const int panelH = renderer.getDisplayHeight();
+        int sr0 = -1, sr1 = -1;
+        int sb0 = panelBytes, sb1 = -1;
+        for (int r = 0; r < panelH; ++r) {
+          const size_t rowOff = static_cast<size_t>(r) * static_cast<size_t>(panelBytes);
+          bool rowHas = false;
+          for (int i = 0; i < panelBytes; ++i) {
+            if (pulseUnsettledMask[rowOff + i] != 0) {
+              rowHas = true;
+              if (i < sb0) sb0 = i;
+              if (i > sb1) sb1 = i;
+            }
+          }
+          if (rowHas) {
+            if (sr0 < 0) sr0 = r;
+            sr1 = r;
+          }
+        }
+        if (sr0 >= 0) {
+          const size_t span = static_cast<size_t>(sb1 - sb0 + 1);
+          uint8_t* fb = renderer.getFrameBuffer();
+          for (int r = sr0; r <= sr1; ++r) {
+            const size_t at = static_cast<size_t>(r) * static_cast<size_t>(panelBytes) + static_cast<size_t>(sb0);
+            std::memcpy(pulseDrive + at, pulseUnsettledMask + at, span);
+            std::memset(pulseUnsettledMask + at, 0, span);
+            if (pulseEchoMask) std::memset(pulseEchoMask + at, 0, span);
+            std::memcpy(pulseScreen + at, fb + at, span);
+          }
+          if (!display.pulseScan(fb, pulseDrive, static_cast<uint16_t>(sr0), static_cast<uint16_t>(sr1),
+                                 static_cast<uint16_t>(sb0), static_cast<uint16_t>(sb1), /*frames=*/5,
+                                 /*wait=*/false)) {
+            display.endPulseDrive();
+            display.displayBufferOverlapped(HalDisplay::FAST_REFRESH);
+          }
+        } else if (pulseEchoMask) {
+          std::memset(pulseEchoMask, 0, pulseBufferBytes);
+        }
+      }
+      pulseSettled = true;
+    } else if (pulseMode) {
+      if (!pulseScreenValid) {
+        display.endPulseDrive();
+        renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+        if (pulseScreen) {
+          const size_t n = std::min(pulseBufferBytes,
+                                    static_cast<size_t>(renderer.getDisplayWidthBytes()) * renderer.getDisplayHeight());
+          std::memcpy(pulseScreen, renderer.getFrameBuffer(), n);
+          if (pulseUnsettledMask) std::memset(pulseUnsettledMask, 0, pulseBufferBytes);
+          if (pulseEchoMask) std::memset(pulseEchoMask, 0, pulseBufferBytes);
+          pulseScreenValid = true;
+          pulseSettled = true;
+        }
+      } else if (!submitPulseFrame()) {
+        display.endPulseDrive();
+        display.displayBufferOverlapped(HalDisplay::FAST_REFRESH);
+        pulseSettled = true;
+      }
     } else if (overlapped) {
       display.displayBufferOverlapped(HalDisplay::FAST_REFRESH);
     } else if (renderer.supportsAsyncRefresh()) {
@@ -335,6 +416,8 @@ void EinkBoyActivity::render(RenderLock&&) {
       einkboyui::SettingsModel model;
       model.settings = settings;
       model.asyncSupported = renderer.supportsAsyncRefresh();
+      model.pulseSupported = display.supportsPulseDrive();
+      model.highSpiSupported = (display.maxGameSpiHz() >= 40000000u);
       model.fromGame = settingsFromGame;
       model.selected = settingsSelected;
       einkboyui::buildSettings(screen, model);
@@ -354,7 +437,9 @@ void EinkBoyActivity::render(RenderLock&&) {
 
   interactionsReady = true;
   toybox::reportOverflow(interactions, "EinkBoy");
-  renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+  const bool scrubMenu = menuScrubPending;
+  menuScrubPending = false;
+  renderer.displayBuffer(scrubMenu ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
 }
 
 void EinkBoyActivity::routeToyboxView() {
@@ -577,10 +662,31 @@ void EinkBoyActivity::handleSettingToggle(const einkboyui::SettingRow row) {
 #endif
       break;
     case einkboyui::SettingRow::RefreshMode:
-      settings.refresh = static_cast<uint8_t>((settings.refresh + 1U) % 3U);
+      if (display.supportsPulseDrive()) {
+        static constexpr uint8_t kOrder[4] = {1, 3, 2, 0};  // 0->1->3->2->0 (FAST->TURBO->PULSE->STANDARD)
+        settings.refresh = kOrder[settings.refresh <= 3 ? settings.refresh : 0];
+      } else {
+        settings.refresh = static_cast<uint8_t>((settings.refresh + 1U) % 3U);
+      }
+      break;
+    case einkboyui::SettingRow::SpiClock:
+      settings.spiClock = settings.spiClock == 0 ? 1 : 0;
       break;
     case einkboyui::SettingRow::DitherMode:
-      settings.ditherMode = settings.ditherMode == 0 ? 1 : 0;
+      settings.ditherMode = static_cast<uint8_t>((settings.ditherMode + 1U) % 3U);
+#if defined(BOARD_HAS_PSRAM) || defined(SIMULATOR)
+      lastDrawnSourceValid = false;
+#endif
+      break;
+    case einkboyui::SettingRow::ScaleMode:
+      settings.scaleMode = settings.scaleMode == 0 ? 1 : 0;
+#if defined(BOARD_HAS_PSRAM) || defined(SIMULATOR)
+      lastDrawnSourceValid = false;
+      if (settingsFromGame) {
+        setGameLayout();
+        chromeKey = CHROME_NONE;
+      }
+#endif
       break;
     case einkboyui::SettingRow::AutoClean:
       settings.autoClean = settings.autoClean == 0 ? 1 : 0;
@@ -914,6 +1020,7 @@ bool EinkBoyActivity::launchRom(const size_t gameIdx) {
 
 void EinkBoyActivity::pauseToMenu() {
 #if defined(BOARD_HAS_PSRAM) || defined(SIMULATOR)
+  menuScrubPending = pulseModeActive();
   stopEmuTask();
   resetDisplayTuning();
   (void)saveCartRam();
@@ -943,6 +1050,9 @@ void EinkBoyActivity::resumeFromPause() {
   renderer.setOrientation(portrait ? GfxRenderer::Portrait : GfxRenderer::LandscapeCounterClockwise);
   setGameLayout();
   chromeKey = CHROME_NONE;
+  lastDrawnSourceValid = false;
+  pulseScreenValid = false;
+  pulseSettled = true;
   const uint64_t nowUs = nowMicros();
   nextFrameUs = nowUs;
   nextDisplayUs = nowUs;
@@ -1080,8 +1190,15 @@ void EinkBoyActivity::routePlaying() {
 
   if (nowUs >= nextDisplayUs && readyFrame.load(std::memory_order_acquire) <= 1) {
     displayDue.store(true, std::memory_order_release);
-    const bool fastPreset = settings.refresh <= 1;
-    nextDisplayUs = nowUs + (fastPreset ? FAST_DISPLAY_PERIOD_US : DISPLAY_PERIOD_US);
+    const uint64_t period =
+        pulseModeActive()
+            ? PULSE_DISPLAY_PERIOD_US
+            : ((settings.refresh <= 1 || settings.refresh == 3) ? FAST_DISPLAY_PERIOD_US : DISPLAY_PERIOD_US);
+    nextDisplayUs = nowUs + period;
+    requestUpdate();
+  } else if (pulseModeActive() && pulseScreenValid && !pulseSettled && (nowUs - lastPulseUs) >= PULSE_IDLE_SETTLE_US) {
+    pulseSettleDue.store(true, std::memory_order_release);
+    displayDue.store(true, std::memory_order_release);
     requestUpdate();
   }
 
@@ -1261,7 +1378,8 @@ void EinkBoyActivity::applyJoypad() {
 void EinkBoyActivity::setGameLayout() {
   const int screenW = renderer.getScreenWidth();
   const int screenH = renderer.getScreenHeight();
-  gameLayout = einkboy::computeGameLayout(screenW, screenH, portrait);
+  const int capScale = settings.scaleMode == 1 ? 2 : einkboy::kMaxScale;
+  gameLayout = einkboy::computeGameLayout(screenW, screenH, portrait, capScale);
   controlCount = 0;
 
   if (portrait) {
@@ -1290,13 +1408,15 @@ void EinkBoyActivity::setGameLayout() {
   }
 
   const int leftW = gameLayout.gameX;
-  const int panelY = std::max(gameLayout.gameY + 120, screenH * 15 / 100);
+  const int panelY = screenH * 15 / 100;
   const int centerX = leftW / 2;
+  const int actionRowY = panelY + 225;
+  const int bottomBtnY = std::max(actionRowY + 60, screenH - 68);
   addControl(TouchControl::Up, centerX - 35, panelY, 70, 58, "U");
   addControl(TouchControl::Down, centerX - 35, panelY + 140, 70, 58, "D");
   addControl(TouchControl::Left, 10, panelY + 58, 60, 82, "L");
   addControl(TouchControl::Right, leftW - 70, panelY + 58, 60, 82, "R");
-  addControl(TouchControl::Rotate, 4, gameLayout.gameY + gameLayout.gameH - 52, leftW - 8, 48, "ROTATE");
+  addControl(TouchControl::Rotate, 4, bottomBtnY, leftW - 8, 48, "ROTATE");
 
   const int rightX = gameLayout.gameX + gameLayout.gameW;
   const int rightW = screenW - rightX;
@@ -1306,9 +1426,9 @@ void EinkBoyActivity::setGameLayout() {
   const int secondX = firstX + buttonW + gap;
   addControl(TouchControl::B, firstX, panelY, buttonW, 70, "B");
   addControl(TouchControl::A, secondX, panelY, buttonW, 70, "A");
-  addControl(TouchControl::Select, firstX, gameLayout.gameY + 275, buttonW, 52, "SEL");
-  addControl(TouchControl::Start, secondX, gameLayout.gameY + 275, buttonW, 52, "START");
-  addControl(TouchControl::Menu, rightX + 4, gameLayout.gameY + gameLayout.gameH - 52, rightW - 8, 48, "MENU");
+  addControl(TouchControl::Select, firstX, actionRowY, buttonW, 52, "SEL");
+  addControl(TouchControl::Start, secondX, actionRowY, buttonW, 52, "START");
+  addControl(TouchControl::Menu, rightX + 4, bottomBtnY, rightW - 8, 48, "MENU");
 }
 
 void EinkBoyActivity::addControl(const TouchControl control, const int x, const int y, const int w, const int h,
@@ -1334,37 +1454,148 @@ void EinkBoyActivity::rotatePlayingLayout() {
   settings.layout = portrait ? 0 : 1;
   saveSettingsProfile(settingsForCgb);
   chromeKey = CHROME_NONE;
+  lastDrawnSourceValid = false;
+  pulseScreenValid = false;
+  pulseSettled = true;
   fullRefreshDue.store(true, std::memory_order_release);
   displayDue.store(true, std::memory_order_release);
   requestUpdate(true);
+}
+
+bool EinkBoyActivity::pulseModeActive() const { return settings.refresh == 3 && display.supportsPulseDrive(); }
+
+void EinkBoyActivity::freePulseBuffers() {
+  if (pulseScreen) {
+    freePsramBytes(pulseScreen);
+    pulseScreen = nullptr;
+  }
+  if (pulseDrive) {
+    freePsramBytes(pulseDrive);
+    pulseDrive = nullptr;
+  }
+  if (pulseUnsettledMask) {
+    freePsramBytes(pulseUnsettledMask);
+    pulseUnsettledMask = nullptr;
+  }
+  if (pulseEchoMask) {
+    freePsramBytes(pulseEchoMask);
+    pulseEchoMask = nullptr;
+  }
+  pulseBufferBytes = 0;
+  pulseScreenValid = false;
+  pulseSettled = true;
+}
+
+bool EinkBoyActivity::submitPulseFrame() {
+  uint8_t* framebuffer = renderer.getFrameBuffer();
+  const int panelBytes = renderer.getDisplayWidthBytes();
+  const int panelH = renderer.getDisplayHeight();
+  const size_t need = static_cast<size_t>(panelBytes) * static_cast<size_t>(panelH);
+  if (!framebuffer || !pulseScreen || !pulseDrive || !pulseUnsettledMask || !pulseEchoMask || need > pulseBufferBytes ||
+      panelBytes <= 0 || panelH <= 0) {
+    return false;
+  }
+
+  int r0 = -1, r1 = -1;
+  int b0 = panelBytes, b1 = -1;
+  for (int r = 0; r < panelH; ++r) {
+    const size_t rowOff = static_cast<size_t>(r) * static_cast<size_t>(panelBytes);
+    bool rowDiff = false;
+    for (int i = 0; i < panelBytes; ++i) {
+      const uint8_t d = static_cast<uint8_t>(framebuffer[rowOff + i] ^ pulseScreen[rowOff + i]);
+      if (d != 0) {
+        rowDiff = true;
+        if (i < b0) b0 = i;
+        if (i > b1) b1 = i;
+      }
+    }
+    if (rowDiff) {
+      if (r0 < 0) r0 = r;
+      r1 = r;
+    }
+  }
+  if (r0 < 0) return true;  // Already matches pulseScreen; no pulse needed.
+
+  for (int r = r0; r <= r1; ++r) {
+    const size_t rowOff = static_cast<size_t>(r) * static_cast<size_t>(panelBytes);
+    for (int i = b0; i <= b1; ++i) {
+      const size_t at = rowOff + static_cast<size_t>(i);
+      const uint8_t d = static_cast<uint8_t>(framebuffer[at] ^ pulseScreen[at]);
+      // Fold the 1-frame previous delta inside the current dirty box at zero extra area cost.
+      pulseDrive[at] = static_cast<uint8_t>(d | pulseEchoMask[at]);
+      pulseEchoMask[at] = d;
+      pulseUnsettledMask[at] |= d;
+    }
+  }
+
+  if (!display.pulseScan(framebuffer, pulseDrive, static_cast<uint16_t>(r0), static_cast<uint16_t>(r1),
+                         static_cast<uint16_t>(b0), static_cast<uint16_t>(b1), /*frames=*/3, /*wait=*/false)) {
+    return false;
+  }
+  const size_t bytes = static_cast<size_t>(b1 - b0 + 1);
+  for (int r = r0; r <= r1; ++r) {
+    const size_t at = static_cast<size_t>(r) * static_cast<size_t>(panelBytes) + static_cast<size_t>(b0);
+    std::memcpy(pulseScreen + at, framebuffer + at, bytes);
+  }
+  pulseSettled = false;
+  lastPulseUs = nowMicros();
+  return true;
 }
 
 void EinkBoyActivity::applyRefreshPreset() {
   if (!cpuSpeedLock) {
     cpuSpeedLock = makeUniqueNoThrow<HalPowerManager::Lock>();
   }
+  display.endPulseDrive();
   display.finishOverlapped();
   if (renderer.supportsAsyncRefresh()) {
     renderer.waitRefreshComplete();
   }
-  if (settings.refresh == 0) {
-    // FAST: 40% scaled DU LUT, PLL 0x0F, 20 MHz SPI, partial diff window.
-    display.setFastRefreshTuning(0, 0x0F);
-    display.setFastRefreshDuScale(40);
-    display.setFastRefreshDiffWindow(true);
-    display.setDisplaySpiHz(20000000);
-  } else if (settings.refresh == 1) {
-    // TURBO: 25% scaled DU LUT, PLL 0x0F, 20 MHz SPI, partial diff window.
+  const uint32_t fastSpiHz = (settings.spiClock == 1 && display.maxGameSpiHz() >= 40000000u) ? 40000000u : 20000000u;
+  if (settings.refresh == 3 && display.supportsPulseDrive()) {
+    const size_t need = static_cast<size_t>(renderer.getDisplayWidthBytes()) * renderer.getDisplayHeight();
+    if (need > 0 && (!pulseScreen || !pulseDrive || !pulseUnsettledMask || !pulseEchoMask || pulseBufferBytes < need)) {
+      freePulseBuffers();
+      pulseScreen = allocPsramBytes(need);
+      pulseDrive = allocPsramBytes(need);
+      pulseUnsettledMask = allocPsramBytes(need);
+      pulseEchoMask = allocPsramBytes(need);
+      if (pulseScreen && pulseDrive && pulseUnsettledMask && pulseEchoMask) {
+        pulseBufferBytes = need;
+        std::memset(pulseUnsettledMask, 0, need);
+        std::memset(pulseEchoMask, 0, need);
+      } else {
+        freePulseBuffers();
+      }
+    }
+    pulseScreenValid = false;
+    pulseSettled = true;
+    pulseSettleDue.store(false, std::memory_order_release);
     display.setFastRefreshTuning(0, 0x0F);
     display.setFastRefreshDuScale(25);
     display.setFastRefreshDiffWindow(true);
-    display.setDisplaySpiHz(20000000);
+    display.setDisplaySpiHz(fastSpiHz);
   } else {
-    // STANDARD: stock OTP DU waveform, default SPI clock.
-    display.setFastRefreshTuning(0, 0);
-    display.setFastRefreshDuScale(0);
-    display.setFastRefreshDiffWindow(false);
-    display.setDisplaySpiHz(0);
+    freePulseBuffers();
+    if (settings.refresh == 0) {
+      // FAST: 40% scaled DU LUT, PLL 0x0F, partial diff window.
+      display.setFastRefreshTuning(0, 0x0F);
+      display.setFastRefreshDuScale(40);
+      display.setFastRefreshDiffWindow(true);
+      display.setDisplaySpiHz(fastSpiHz);
+    } else if (settings.refresh == 1 || settings.refresh == 3) {
+      // TURBO (also fallback when PULSE is unavailable): 25% scaled LUT, PLL 0x0F, partial diff window.
+      display.setFastRefreshTuning(0, 0x0F);
+      display.setFastRefreshDuScale(25);
+      display.setFastRefreshDiffWindow(true);
+      display.setDisplaySpiHz(fastSpiHz);
+    } else {
+      // STANDARD: stock OTP DU waveform, default SPI clock.
+      display.setFastRefreshTuning(0, 0);
+      display.setFastRefreshDuScale(0);
+      display.setFastRefreshDiffWindow(false);
+      display.setDisplaySpiHz(0);
+    }
   }
   uint32_t timings[8] = {};
   if (display.lastRefreshTimings(timings)) {
@@ -1377,14 +1608,16 @@ void EinkBoyActivity::applyRefreshPreset() {
 }
 
 void EinkBoyActivity::resetDisplayTuning() {
-  display.finishOverlapped();
-  if (renderer.supportsAsyncRefresh()) {
-    renderer.waitRefreshComplete();
-  }
   display.setFastRefreshTuning(0, 0);
   display.setFastRefreshDuScale(0);
   display.setFastRefreshDiffWindow(false);
   display.setDisplaySpiHz(0);
+  display.endPulseDrive();
+  freePulseBuffers();
+  display.finishOverlapped();
+  if (renderer.supportsAsyncRefresh()) {
+    renderer.waitRefreshComplete();
+  }
   cpuSpeedLock.reset();
 }
 
@@ -1525,12 +1758,14 @@ bool EinkBoyActivity::initEmulator() {
 
   frameBuffers[0] = allocPsramBytes(einkboy::kFrameBytes);
   frameBuffers[1] = allocPsramBytes(einkboy::kFrameBytes);
+  lastDrawnSource = allocPsramBytes(einkboy::kFrameBytes);
   if (!frameBuffers[0] || !frameBuffers[1]) {
     openNotice("OUT OF PSRAM", "Could not allocate Game Boy framebuffers.", View::Library);
     return false;
   }
   std::memset(frameBuffers[0], 0, einkboy::kFrameBytes);
   std::memset(frameBuffers[1], 0, einkboy::kFrameBytes);
+  lastDrawnSourceValid = false;
   writeFrame = 0;
   readyFrame.store(0xFF, std::memory_order_release);
   renderFrame.store(0xFF, std::memory_order_release);
@@ -1625,6 +1860,12 @@ void EinkBoyActivity::cleanup() {
     freePsramBytes(buffer);
     buffer = nullptr;
   }
+  if (lastDrawnSource) {
+    freePsramBytes(lastDrawnSource);
+    lastDrawnSource = nullptr;
+  }
+  lastDrawnSourceValid = false;
+  freePulseBuffers();
   writeFrame = 0;
   readyFrame.store(0xFF, std::memory_order_release);
   renderFrame.store(0xFF, std::memory_order_release);
@@ -1708,16 +1949,26 @@ void EinkBoyActivity::releaseRenderedFrame() {
   renderFrame.store(0xFF, std::memory_order_release);
 }
 
-void EinkBoyActivity::drawGameFrame() {
+EinkBoyActivity::DrawStatus EinkBoyActivity::drawGameFrame(const bool forceRedraw) {
   const uint8_t frameIndex = readyFrame.load(std::memory_order_acquire);
-  if (frameIndex > 1) return;
+  const uint8_t* source = nullptr;
+  if (frameIndex <= 1) {
+    source = frameBuffers[frameIndex];
+    renderFrame.store(frameIndex, std::memory_order_release);
+    if (useWalnutCgb) noteFrameConsumed();
+  } else if (forceRedraw && lastDrawnSourceValid && lastDrawnSource) {
+    source = lastDrawnSource;
+  } else {
+    return DrawStatus::NoFrame;
+  }
 
-  const uint8_t* source = frameBuffers[frameIndex];
   uint8_t* framebuffer = renderer.getFrameBuffer();
-  if (!source || !framebuffer) return;
+  if (!source || !framebuffer) return DrawStatus::NoFrame;
 
-  renderFrame.store(frameIndex, std::memory_order_release);
-  if (useWalnutCgb) noteFrameConsumed();
+  if (!forceRedraw && lastDrawnSourceValid && lastDrawnSource &&
+      std::memcmp(lastDrawnSource, source, einkboy::kFrameBytes) == 0) {
+    return DrawStatus::Unchanged;
+  }
 
   const int panelBytes = renderer.getDisplayWidthBytes();
   const int panelW = renderer.getDisplayWidth();
@@ -1725,18 +1976,25 @@ void EinkBoyActivity::drawGameFrame() {
 
   bool drawn = false;
   const bool stableDither = (settings.ditherMode == 0);
+  const bool thresholdOnly = (settings.ditherMode == 2);
   if (useWalnutCgb) {
     drawn = cgbdither::cgbDitherFrame(source, framebuffer, gameLayout.gameX, gameLayout.gameY, gameLayout.scale,
-                                      panelBytes, panelH, portrait, stableDither);
+                                      panelBytes, panelH, portrait, stableDither, thresholdOnly);
   } else if (portrait) {
     drawn = einkboy::drawDmgPortrait(source, framebuffer, gameLayout.gameX, gameLayout.gameY, gameLayout.gameW,
-                                     gameLayout.gameH, gameLayout.scale, panelBytes, panelW, panelH, stableDither);
+                                     gameLayout.gameH, gameLayout.scale, panelBytes, panelW, panelH, stableDither,
+                                     thresholdOnly);
   } else {
     drawn = einkboy::drawDmgLandscape(source, framebuffer, gameLayout.gameX, gameLayout.gameY, gameLayout.gameW,
-                                      gameLayout.scale, panelBytes, panelW, panelH, stableDither);
+                                      gameLayout.scale, panelBytes, panelW, panelH, stableDither, thresholdOnly);
   }
 
-  if (!drawn) renderFrame.store(0xFF, std::memory_order_release);
+  if (drawn && lastDrawnSource && source != lastDrawnSource) {
+    std::memcpy(lastDrawnSource, source, einkboy::kFrameBytes);
+    lastDrawnSourceValid = true;
+  }
+  if (!drawn && frameIndex <= 1) renderFrame.store(0xFF, std::memory_order_release);
+  return drawn ? DrawStatus::Drawn : DrawStatus::NoFrame;
 }
 
 void EinkBoyActivity::drawGameControls() {

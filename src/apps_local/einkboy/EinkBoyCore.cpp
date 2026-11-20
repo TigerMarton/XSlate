@@ -38,7 +38,18 @@ ButtonAction sanitizeAction(const uint8_t raw, const ButtonAction fallback) {
   return fallback;
 }
 
-void gamePatterns(uint8_t (&patterns)[2][4][2], const int scale, const bool alongIsX) {
+void gamePatterns(uint8_t (&patterns)[2][4][2], const int scale, const bool alongIsX, const bool thresholdOnly) {
+  if (thresholdOnly) {
+    const uint8_t solid = static_cast<uint8_t>((1u << scale) - 1u);
+    for (int fixed = 0; fixed < 2; ++fixed) {
+      for (int shade = 0; shade < 4; ++shade) {
+        const uint8_t pat = (shade >= 2) ? solid : 0u;
+        patterns[fixed][shade][0] = pat;
+        patterns[fixed][shade][1] = pat;
+      }
+    }
+    return;
+  }
   for (int fixed = 0; fixed < 2; ++fixed) {
     for (int shade = 0; shade < 4; ++shade) {
       for (int along0 = 0; along0 < 2; ++along0) {
@@ -57,6 +68,57 @@ void gamePatterns(uint8_t (&patterns)[2][4][2], const int scale, const bool alon
 
 void buildGameRow(uint8_t* out, const uint8_t* src, const int step, const int count, const int scale,
                   const uint8_t (&patterns)[4][2], const bool stableDither) {
+  if (scale == 3 && (count & 7) == 0) {
+    if (stableDither) {
+      const uint8_t p0 = patterns[0][0];
+      const uint8_t p1 = patterns[1][0];
+      const uint8_t p2 = patterns[2][0];
+      const uint8_t p3 = patterns[3][0];
+      const uint8_t map[4] = {p0, p1, p2, p3};
+      for (int g = 0; g < count; g += 8, src += 8 * step) {
+        const uint32_t acc =
+            (static_cast<uint32_t>(map[src[0] & 0x03]) << 21) | (static_cast<uint32_t>(map[src[step] & 0x03]) << 18) |
+            (static_cast<uint32_t>(map[src[2 * step] & 0x03]) << 15) |
+            (static_cast<uint32_t>(map[src[3 * step] & 0x03]) << 12) |
+            (static_cast<uint32_t>(map[src[4 * step] & 0x03]) << 9) |
+            (static_cast<uint32_t>(map[src[5 * step] & 0x03]) << 6) |
+            (static_cast<uint32_t>(map[src[6 * step] & 0x03]) << 3) | static_cast<uint32_t>(map[src[7 * step] & 0x03]);
+        *out++ = static_cast<uint8_t>(~(acc >> 16));
+        *out++ = static_cast<uint8_t>(~(acc >> 8));
+        *out++ = static_cast<uint8_t>(~acc);
+      }
+    } else {
+      for (int g = 0; g < count; g += 8, src += 8 * step) {
+        const uint32_t acc = (static_cast<uint32_t>(patterns[src[0] & 0x03][0]) << 21) |
+                             (static_cast<uint32_t>(patterns[src[step] & 0x03][1]) << 18) |
+                             (static_cast<uint32_t>(patterns[src[2 * step] & 0x03][0]) << 15) |
+                             (static_cast<uint32_t>(patterns[src[3 * step] & 0x03][1]) << 12) |
+                             (static_cast<uint32_t>(patterns[src[4 * step] & 0x03][0]) << 9) |
+                             (static_cast<uint32_t>(patterns[src[5 * step] & 0x03][1]) << 6) |
+                             (static_cast<uint32_t>(patterns[src[6 * step] & 0x03][0]) << 3) |
+                             static_cast<uint32_t>(patterns[src[7 * step] & 0x03][1]);
+        *out++ = static_cast<uint8_t>(~(acc >> 16));
+        *out++ = static_cast<uint8_t>(~(acc >> 8));
+        *out++ = static_cast<uint8_t>(~acc);
+      }
+    }
+    return;
+  }
+
+  if (scale == 2 && (count & 3) == 0) {
+    const uint8_t p0 = patterns[0][0];
+    const uint8_t p1 = patterns[1][0];
+    const uint8_t p2 = patterns[2][0];
+    const uint8_t p3 = patterns[3][0];
+    const uint8_t map[4] = {p0, p1, p2, p3};
+    for (int g = 0; g < count; g += 4, src += 4 * step) {
+      const uint8_t acc = static_cast<uint8_t>((map[src[0] & 0x03] << 6) | (map[src[step] & 0x03] << 4) |
+                                               (map[src[2 * step] & 0x03] << 2) | map[src[3 * step] & 0x03]);
+      *out++ = static_cast<uint8_t>(~acc);
+    }
+    return;
+  }
+
   uint32_t acc = 0;
   int bits = 0;
   for (int g = 0; g < count; ++g) {
@@ -139,14 +201,16 @@ size_t serializeSettings(const Settings& settings, uint8_t* out, const size_t ou
   out[3] = 'S';
   out[4] = 1;
   out[5] = settings.layout <= 1 ? settings.layout : 0;
-  out[6] = settings.refresh <= 2 ? settings.refresh : 0;
+  out[6] = settings.refresh <= 3 ? settings.refresh : 0;
   out[7] = settings.touchControls ? 1 : 0;
   out[8] = settings.showGameTitle ? 1 : 0;
   out[9] = static_cast<uint8_t>(settings.upAction);
   out[10] = static_cast<uint8_t>(settings.downAction);
   out[11] = static_cast<uint8_t>(settings.confirmAction);
-  out[12] = settings.ditherMode <= 1 ? settings.ditherMode : 0;
+  out[12] = settings.ditherMode <= 2 ? settings.ditherMode : 0;
   out[13] = settings.autoClean <= 1 ? settings.autoClean : 0;
+  out[14] = settings.scaleMode <= 1 ? settings.scaleMode : 0;
+  out[15] = settings.spiClock <= 1 ? settings.spiClock : 0;
   return kSettingsBinarySize;
 }
 
@@ -155,14 +219,16 @@ bool deserializeSettings(const uint8_t* data, const size_t size, Settings& out) 
   if (data[0] != 'E' || data[1] != 'K' || data[2] != 'B' || data[3] != 'S' || data[4] != 1) return false;
   const Settings defaults;
   out.layout = data[5] <= 1 ? data[5] : defaults.layout;
-  out.refresh = data[6] <= 2 ? data[6] : defaults.refresh;
+  out.refresh = data[6] <= 3 ? data[6] : defaults.refresh;
   out.touchControls = data[7] <= 1 ? data[7] : defaults.touchControls;
   out.showGameTitle = data[8] <= 1 ? data[8] : defaults.showGameTitle;
   out.upAction = sanitizeAction(data[9], defaults.upAction);
   out.downAction = sanitizeAction(data[10], defaults.downAction);
   out.confirmAction = sanitizeAction(data[11], defaults.confirmAction);
-  out.ditherMode = (size >= 13 && data[12] <= 1) ? data[12] : defaults.ditherMode;
+  out.ditherMode = (size >= 13 && data[12] <= 2) ? data[12] : defaults.ditherMode;
   out.autoClean = (size >= 14 && data[13] <= 1) ? data[13] : defaults.autoClean;
+  out.scaleMode = (size >= 15 && data[14] <= 1) ? data[14] : defaults.scaleMode;
+  out.spiClock = (size >= 16 && data[15] <= 1) ? data[15] : defaults.spiClock;
   return true;
 }
 
@@ -244,10 +310,11 @@ bool parseLibraryLine(std::string_view line, bool& isFavorite, std::string_view&
   return !pathOut.empty();
 }
 
-GameLayout computeGameLayout(const int screenW, const int screenH, const bool portrait) {
+GameLayout computeGameLayout(const int screenW, const int screenH, const bool portrait, const int maxScale) {
+  const int capScale = std::max(1, std::min(kMaxScale, maxScale));
   GameLayout out;
   if (portrait) {
-    out.scale = std::max(1, std::min(kMaxScale, screenW / kScreenWidth));
+    out.scale = std::max(1, std::min(capScale, screenW / kScreenWidth));
     out.gameW = kScreenWidth * out.scale;
     out.gameH = kScreenHeight * out.scale;
     out.gameX = std::max(0, (screenW - out.gameW) / 2);
@@ -261,8 +328,7 @@ GameLayout computeGameLayout(const int screenW, const int screenH, const bool po
   }
 
   const int availH = std::max(kScreenHeight, screenH - 48);
-  out.scale =
-      std::max(1, std::min({kMaxScale, std::max(kScreenWidth, screenW) / kScreenWidth, availH / kScreenHeight}));
+  out.scale = std::max(1, std::min({capScale, std::max(kScreenWidth, screenW) / kScreenWidth, availH / kScreenHeight}));
   out.gameW = kScreenWidth * out.scale;
   out.gameH = kScreenHeight * out.scale;
   out.gameX = std::max(0, ((screenW - out.gameW) / 2) & ~7);
@@ -287,7 +353,7 @@ bool shadeIsBlack(const uint8_t shade, const int x, const int y) {
 
 bool drawDmgLandscape(const uint8_t* source, uint8_t* framebuffer, const int gameX, const int gameY, const int gameW,
                       const int scale, const int panelBytes, const int panelW, const int panelH,
-                      const bool stableDither) {
+                      const bool stableDither, const bool thresholdOnly) {
   const int gameH = kScreenHeight * scale;
   const int rowBytes = gameW / 8;
   if (!source || !framebuffer || scale < 1 || scale > kMaxScale || panelBytes <= 0 || panelW <= 0 || panelH <= 0 ||
@@ -296,16 +362,18 @@ bool drawDmgLandscape(const uint8_t* source, uint8_t* framebuffer, const int gam
     return false;
   }
   uint8_t patterns[2][4][2];
-  gamePatterns(patterns, scale, /*alongIsX=*/true);
+  gamePatterns(patterns, scale, /*alongIsX=*/true, thresholdOnly);
   uint8_t rows[2][kMaxGameRowBytes];
+  const bool ditherRowStable = stableDither || thresholdOnly;
+  const int parities = thresholdOnly ? 1 : 2;
   for (int gy = 0; gy < kScreenHeight; ++gy) {
     const uint8_t* line = source + gy * kScreenWidth;
-    for (int parity = 0; parity < 2; ++parity) {
-      buildGameRow(rows[parity], line, 1, kScreenWidth, scale, patterns[parity], stableDither);
+    for (int parity = 0; parity < parities; ++parity) {
+      buildGameRow(rows[parity], line, 1, kScreenWidth, scale, patterns[parity], ditherRowStable);
     }
     for (int sy = 0; sy < scale; ++sy) {
       const int panelY = gy * scale + sy;
-      const int rowParity = stableDither ? (sy & 1) : (panelY & 1);
+      const int rowParity = thresholdOnly ? 0 : (stableDither ? (sy & 1) : (panelY & 1));
       uint8_t* out = framebuffer + static_cast<size_t>(gameY + panelY) * static_cast<size_t>(panelBytes) + (gameX >> 3);
       std::memcpy(out, rows[rowParity], static_cast<size_t>(rowBytes));
     }
@@ -315,7 +383,7 @@ bool drawDmgLandscape(const uint8_t* source, uint8_t* framebuffer, const int gam
 
 bool drawDmgPortrait(const uint8_t* source, uint8_t* framebuffer, const int gameX, const int gameY, const int gameW,
                      const int gameH, const int scale, const int panelBytes, const int panelW, const int panelH,
-                     const bool stableDither) {
+                     const bool stableDither, const bool thresholdOnly) {
   const int rowBytes = gameH / 8;
   if (!source || !framebuffer || scale < 1 || scale > kMaxScale || panelBytes <= 0 || panelW <= 0 || panelH <= 0 ||
       gameX < 0 || gameY < 0 || (gameY & 7) != 0 || (gameH & 7) != 0 || gameX + gameW > panelH ||
@@ -323,18 +391,25 @@ bool drawDmgPortrait(const uint8_t* source, uint8_t* framebuffer, const int game
     return false;
   }
   uint8_t patterns[2][4][2];
-  gamePatterns(patterns, scale, /*alongIsX=*/false);
+  gamePatterns(patterns, scale, /*alongIsX=*/false, thresholdOnly);
   uint8_t rows[2][kMaxGameRowBytes];
-  for (int gx = 0; gx < kScreenWidth; ++gx) {
-    for (int parity = 0; parity < 2; ++parity) {
-      buildGameRow(rows[parity], source + gx, kScreenWidth, kScreenHeight, scale, patterns[parity], stableDither);
-    }
-    for (int sx = 0; sx < scale; ++sx) {
-      const int dstX = gx * scale + sx;
-      const int colParity = stableDither ? (sx & 1) : (dstX & 1);
-      uint8_t* out = framebuffer + static_cast<size_t>(panelH - 1 - (gameX + dstX)) * static_cast<size_t>(panelBytes) +
-                     (gameY >> 3);
-      std::memcpy(out, rows[colParity], static_cast<size_t>(rowBytes));
+  const bool colRowStable = stableDither || thresholdOnly;
+  const int parities = thresholdOnly ? 1 : 2;
+  // Tile across 32-byte column blocks (one PSRAM cache line per row) so all 144 rows stay warm in DCache.
+  for (int gxBlock = 0; gxBlock < kScreenWidth; gxBlock += 32) {
+    const int gxEnd = std::min(kScreenWidth, gxBlock + 32);
+    for (int gx = gxBlock; gx < gxEnd; ++gx) {
+      for (int parity = 0; parity < parities; ++parity) {
+        buildGameRow(rows[parity], source + gx, kScreenWidth, kScreenHeight, scale, patterns[parity], colRowStable);
+      }
+      for (int sx = 0; sx < scale; ++sx) {
+        const int dstX = gx * scale + sx;
+        const int colParity = thresholdOnly ? 0 : (stableDither ? (sx & 1) : (dstX & 1));
+        uint8_t* out = framebuffer +
+                       static_cast<size_t>(panelH - 1 - (gameX + dstX)) * static_cast<size_t>(panelBytes) +
+                       (gameY >> 3);
+        std::memcpy(out, rows[colParity], static_cast<size_t>(rowBytes));
+      }
     }
   }
   return true;

@@ -94,6 +94,19 @@ void HalDisplay::setFastRefreshDiffWindow(bool on) { einkDisplay.setFastRefreshD
 
 void HalDisplay::setDisplaySpiHz(uint32_t hz) { einkDisplay.setDisplaySpiHz(hz); }
 
+uint32_t HalDisplay::maxGameSpiHz() const { return einkDisplay.maxGameSpiHz(); }
+
+bool HalDisplay::supportsPulseDrive() const { return einkDisplay.supportsPulseDrive(); }
+
+bool HalDisplay::pulseScan(const uint8_t* target, const uint8_t* drive, uint16_t row0, uint16_t row1, uint16_t byte0,
+                           uint16_t byte1, uint8_t frames, bool wait) {
+  return einkDisplay.pulseScan(target, drive, row0, row1, byte0, byte1, frames, wait);
+}
+
+void HalDisplay::pulseFinish() { einkDisplay.pulseFinish(); }
+
+void HalDisplay::endPulseDrive() { einkDisplay.endPulseDrive(); }
+
 bool HalDisplay::lastRefreshTimings(uint32_t out[8]) const { return einkDisplay.lastRefreshTimings(out); }
 
 bool HalDisplay::supportsAsyncRefresh() const { return einkDisplay.supportsAsyncRefresh(); }

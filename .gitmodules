@@ -1,4 +1,4 @@
 [submodule "freeink-sdk"]
 	path = freeink-sdk
 	url = https://github.com/glintux/freeink-sdk.git
-	branch = xmarginalia/sdk-20261117
+	branch = einkboy-fast-refresh

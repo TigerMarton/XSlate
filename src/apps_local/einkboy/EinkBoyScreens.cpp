@@ -311,8 +311,12 @@ const char* settingRowLabel(const SettingRow row) {
       return "ORIENTATION";
     case SettingRow::RefreshMode:
       return "REFRESH MODE";
+    case SettingRow::SpiClock:
+      return "SPI CLOCK";
     case SettingRow::DitherMode:
       return "DITHER MODE";
+    case SettingRow::ScaleMode:
+      return "SCREEN SCALE";
     case SettingRow::AutoClean:
       return "CLEANING";
     case SettingRow::TouchControls:
@@ -343,12 +347,27 @@ void formatSettingRowValue(const SettingsModel& model, const SettingRow row, cha
         label = "TURBO";
       } else if (model.settings.refresh == 2) {
         label = model.asyncSupported ? "STANDARD" : "BLOCKING";
+      } else if (model.settings.refresh == 3) {
+        label = model.pulseSupported ? "PULSE" : "TURBO";
       }
       std::snprintf(out, outSize, "%s", label);
       return;
     }
-    case SettingRow::DitherMode:
-      std::snprintf(out, outSize, "%s", model.settings.ditherMode == 0 ? "STABLE" : "SMOOTH");
+    case SettingRow::SpiClock:
+      std::snprintf(out, outSize, "%s", model.settings.spiClock == 1 ? "40 MHZ" : "20 MHZ");
+      return;
+    case SettingRow::DitherMode: {
+      const char* label = "STABLE";
+      if (model.settings.ditherMode == 1) {
+        label = "SMOOTH";
+      } else if (model.settings.ditherMode == 2) {
+        label = "1-BPP";
+      }
+      std::snprintf(out, outSize, "%s", label);
+      return;
+    }
+    case SettingRow::ScaleMode:
+      std::snprintf(out, outSize, "%s", model.settings.scaleMode == 1 ? "2X" : "3X");
       return;
     case SettingRow::AutoClean:
       std::snprintf(out, outSize, "%s", model.settings.autoClean == 0 ? "ON PAUSE" : "AUTO 60S");
@@ -374,6 +393,44 @@ void formatSettingRowValue(const SettingsModel& model, const SettingRow row, cha
   out[0] = '\0';
 }
 
+const char* settingRowHint(const SettingsModel& model, const SettingRow row) {
+  switch (row) {
+    case SettingRow::Orientation:
+      return "PORTRAIT OR LANDSCAPE GAME LAYOUT";
+    case SettingRow::RefreshMode:
+      if (model.settings.refresh == 3 && model.pulseSupported) {
+        return "WARNING: PULSE (~10+ FPS) HAS LOWER CONTRAST & GHOSTING";
+      }
+      if (model.settings.refresh == 1) return "TURBO: SHORTEST DU WAVEFORM (~5 FPS), LIGHT GHOSTING";
+      if (model.settings.refresh == 2) return "STANDARD: STOCK WAVEFORM, HIGH CONTRAST, SLOWEST";
+      return "FAST: BALANCED SPEED & CONTRAST FOR MOST GAMES";
+    case SettingRow::SpiClock:
+      return model.settings.spiClock == 1 ? "40 MHZ: FASTER TRANSFERS (DROP TO 20 MHZ IF GLITCHES)"
+                                          : "20 MHZ: CONSERVATIVE HIGH-SPEED DISPLAY BUS";
+    case SettingRow::DitherMode:
+      if (model.settings.ditherMode == 1) return "SMOOTH: BEST STILL SHADING, FLICKERS ON SCROLL";
+      if (model.settings.ditherMode == 2) return "1-BPP: SOLID B/W THRESHOLD, CLEANEST MOTION";
+      return "STABLE: FIXED BAYER DITHER FOR STEADY SCROLLING";
+    case SettingRow::ScaleMode:
+      return model.settings.scaleMode == 1 ? "2X (320X288): SMALLER VIEW, ~55% FEWER PIXEL WRITES"
+                                           : "3X (480X432): FULL-WIDTH VIEWPORT";
+    case SettingRow::AutoClean:
+      return model.settings.autoClean == 0 ? "ON PAUSE: CLEARS GHOSTS ON PAUSE OR ROTATE ONLY"
+                                           : "AUTO 60S: PERIODIC FULL FLASH DURING GAMEPLAY";
+    case SettingRow::TouchControls:
+      return "SHOW OR HIDE ON-SCREEN TOUCH BUTTONS IN GAME";
+    case SettingRow::ShowTitle:
+      return "SHOW OR HIDE GAME TITLE BAR DURING PLAY";
+    case SettingRow::ButtonUp:
+    case SettingRow::ButtonDown:
+    case SettingRow::ButtonConfirm:
+      return "REMAP HARDWARE BUTTON ACTION (BACK ALWAYS PAUSES)";
+    case SettingRow::Count:
+      break;
+  }
+  return "BACK ALWAYS PAUSES / EXITS";
+}
+
 void buildSettings(toybox::Screen& screen, const SettingsModel& model) {
   toyboxChrome(screen, "SETTINGS");
 
@@ -383,30 +440,56 @@ void buildSettings(toybox::Screen& screen, const SettingsModel& model) {
   done.borderEdges = fui::EdgesNone;
   screen.button(done, screen.takeBottom(toybox::kPillHeight, toybox::kGutter));
 
-  const fui::Rect hint = screen.takeBottom(24, 4);
+  const fui::Rect hintBox = screen.takeBottom(40, 6);
+
+  constexpr int kMaxRows = static_cast<int>(SettingRow::Count);
+  SettingRow visibleRows[kMaxRows] = {};
+  int visibleCount = 0;
+  for (int i = 0; i < kMaxRows; ++i) {
+    const SettingRow row = static_cast<SettingRow>(i);
+    if (row == SettingRow::SpiClock && !model.highSpiSupported) continue;
+    visibleRows[visibleCount++] = row;
+  }
+
+  int selectedVisible = 0;
+  const SettingRow selectedEnum = (model.selected >= 0 && model.selected < kMaxRows)
+                                      ? static_cast<SettingRow>(model.selected)
+                                      : SettingRow::Orientation;
+  for (int i = 0; i < visibleCount; ++i) {
+    if (visibleRows[i] == selectedEnum) {
+      selectedVisible = i;
+      break;
+    }
+  }
+  const char* prompt = settingRowHint(model, visibleRows[selectedVisible]);
   fui::TextStyle st;
   st.font = toybox::kTileFont;
   st.align = fui::TextAlign::Center;
-  screen.target().text(hint, "BACK ALWAYS PAUSES / EXITS", st);
+  st.maxLines = 2;
+  screen.target().text(hintBox, prompt, st);
 
-  constexpr int kCount = static_cast<int>(SettingRow::Count);
-  char values[kCount][24] = {};
-  fui::ListItem rows[kCount] = {};
-  for (int i = 0; i < kCount; ++i) {
-    const SettingRow row = static_cast<SettingRow>(i);
+  char values[kMaxRows][24] = {};
+  fui::ListItem rows[kMaxRows] = {};
+  for (int i = 0; i < visibleCount; ++i) {
+    const SettingRow row = visibleRows[i];
     formatSettingRowValue(model, row, values[i], sizeof(values[i]));
     rows[i].label = settingRowLabel(row);
     rows[i].value = values[i];
-    rows[i].actionValue = static_cast<int16_t>(i);
+    rows[i].actionValue = static_cast<int16_t>(row);
   }
+
+  const int16_t rowGap = screen.theme().listRowGap;
+  const int16_t avail = screen.body().height;
+  int16_t rowH = static_cast<int16_t>((avail - rowGap * (visibleCount - 1)) / visibleCount);
+  rowH = std::max<int16_t>(38, std::min<int16_t>(52, rowH));
 
   fui::ListProps list;
   list.items = rows;
-  list.count = kCount;
-  list.selectedIndex = static_cast<int16_t>(model.selected);
+  list.count = static_cast<uint16_t>(visibleCount);
+  list.selectedIndex = static_cast<int16_t>(selectedVisible);
   list.action = ActionSettingRow;
-  list.rowHeight = 52;
-  list.rowGap = screen.theme().listRowGap;
+  list.rowHeight = rowH;
+  list.rowGap = rowGap;
   screen.list(list);
 }
 

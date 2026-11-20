@@ -94,7 +94,9 @@ struct InGameMenuModel {
 enum class SettingRow : uint8_t {
   Orientation = 0,
   RefreshMode,
+  SpiClock,
   DitherMode,
+  ScaleMode,
   AutoClean,
   TouchControls,
   ShowTitle,
@@ -107,6 +109,8 @@ enum class SettingRow : uint8_t {
 struct SettingsModel {
   einkboy::Settings settings;
   bool asyncSupported = true;
+  bool pulseSupported = false;
+  bool highSpiSupported = false;
   bool fromGame = false;
   int selected = 0;
 };
@@ -127,6 +131,7 @@ void buildNotice(toybox::Screen& screen, const NoticeModel& model);
 
 const char* settingRowLabel(SettingRow row);
 void formatSettingRowValue(const SettingsModel& model, SettingRow row, char* out, size_t outSize);
+const char* settingRowHint(const SettingsModel& model, SettingRow row);
 const char* pauseRowLabel(PauseRow row);
 const char* pauseRowValue(const InGameMenuModel& model, PauseRow row);
 
