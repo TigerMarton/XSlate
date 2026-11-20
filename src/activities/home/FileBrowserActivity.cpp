@@ -391,23 +391,28 @@ void FileBrowserActivity::showEntryActions() {
   const std::string& entry = files[nav.selected];
   const bool isDirectory = entry.back() == '/';
   const bool canSendNearby = !isDirectory && NearbyBookTransferActivity::supportedFile(entry);
-  static constexpr StrId SENDABLE_FILE_OPTIONS[] = {StrId::STR_OPEN, StrId::STR_SEND_NEARBY_BOOK, StrId::STR_DELETE,
-                                                    StrId::STR_RENAME};
-  static constexpr StrId FILE_OPTIONS[] = {StrId::STR_OPEN, StrId::STR_DELETE, StrId::STR_RENAME};
-  static constexpr StrId DIRECTORY_OPTIONS[] = {StrId::STR_OPEN, StrId::STR_DELETE};
-  const StrId* options = isDirectory ? DIRECTORY_OPTIONS : (canSendNearby ? SENDABLE_FILE_OPTIONS : FILE_OPTIONS);
+  const int nameLength = static_cast<int>(isDirectory ? entry.size() - 1 : entry.size());
+  snprintf(fileNameBuffer.get(), NAME_BUFFER_SIZE, "%.*s", nameLength, entry.c_str());
+  utf8ComposeNfcInPlace(fileNameBuffer.get());
+
+  const char* sendableFileOptions[] = {tr(STR_OPEN), tr(STR_SEND_NEARBY_BOOK), tr(STR_DELETE), tr(STR_RENAME)};
+  const char* fileActionOptions[] = {tr(STR_OPEN), tr(STR_DELETE), tr(STR_RENAME)};
+  const char** options = canSendNearby ? sendableFileOptions : fileActionOptions;
   const int count = isDirectory ? 2 : (canSendNearby ? 4 : 3);
-  optionPopup.show(StrId::STR_FILENAME, options, count, 0, [this, canSendNearby](const int index) {
-    if (index == 0) {
-      activateSelected();
-    } else if (canSendNearby && index == 1) {
-      sendSelectedNearby();
-    } else if (index == (canSendNearby ? 2 : 1)) {
-      deleteSelected();
-    } else if (index == (canSendNearby ? 3 : 2)) {
-      startRename();
-    }
-  });
+  RenderLock lock(*this);
+  optionPopup.show("", fileNameBuffer.get(), options, count, /*currentIndex=*/0,
+                   [this, canSendNearby](const int index) {
+                     if (index == 0) {
+                       activateSelected();
+                     } else if (canSendNearby && index == 1) {
+                       sendSelectedNearby();
+                     } else if (index == (canSendNearby ? 2 : 1)) {
+                       deleteSelected();
+                     } else if (index == (canSendNearby ? 3 : 2)) {
+                       startRename();
+                     }
+                   });
+  lock.unlock();
   requestUpdate();
 }
 
