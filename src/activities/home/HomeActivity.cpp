@@ -27,6 +27,7 @@
 #include "RecentBooksStore.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
+#include "util/BookProgress.h"
 
 // --- fork-local seam ---------------------------------------------------
 // How many rows indexToMenuItem() walks. Never the recent books, in any theme,
@@ -266,6 +267,9 @@ void HomeActivity::onEnter() {
     coverGridUi->begin(recentBooks,
                        hasLibrarySlot() ? CoverGridHomeUi::SlotTab::PLUGINS : CoverGridHomeUi::SlotTab::NONE,
                        hasContinueReading);
+  } else if (hasContinueReading &&
+             (SETTINGS.uiTheme == CrossPointSettings::LYRA || SETTINGS.uiTheme == CrossPointSettings::COVER_GRID)) {
+    continueReadingProgress = loadBookProgress(recentBooks.front().path);
   }
 
   const auto base = static_cast<int>(recentBooks.size());
@@ -638,7 +642,7 @@ void HomeActivity::render(RenderLock&&) {
   if (coverTileHeight > 0) {
     GUI.drawRecentBookCover(renderer, Rect{content.x, metrics.homeTopPadding, content.width, coverTileHeight},
                             recentBooks, selectorIndex, coverRendered, coverBufferStored, bufferRestored,
-                            std::bind(&HomeActivity::storeCoverBuffer, this));
+                            std::bind(&HomeActivity::storeCoverBuffer, this), continueReadingProgress);
   }
 
   GUI.drawButtonMenu(

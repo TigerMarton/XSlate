@@ -142,6 +142,8 @@ What is on the shelf and how each thing works is per-app: the list is in the
 each one are in [docs/apps/](docs/apps/). None of this exists upstream; it is
 what the fork adds on top of the reader.
 
+When saved reading progress is available, Lyra shows the percentage and a progress bar below the book title and author.
+
 ### 3.2 Reading Mode
 
 See [Reading Mode](#4-reading-mode) below for more information.
