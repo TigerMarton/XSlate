@@ -27,7 +27,7 @@ Dedicated e-ink readers such as the **Xteink X4 Pro**, **Onyx BOOX Picco**, **EE
 
 1. **Spoiler-Free AI Companion (`companion-bridge`)**: Look up *"Who is this?"*, *"What is this?"*, *"Explain"*, *"Where was I?"*, and *"Recap chapter so far"* right from your current page—strictly truncated at or before what you have already read so answers never spoil later chapters.
 2. **First-Class Self-Hosted Audiobookshelf Integration**: Browse your Audiobookshelf libraries, download EPUBs with metadata sidecars, link existing SD card books without re-downloading, queue offline progress pushes, and perform two-way EPUB CFI sync straight from the reader menu—with zero intermediate OPDS or external sync daemon required.
-3. **Unified Reader Experience Across Three Upstreams**: CrossPoint's EPUB/XTC engine and SD plugin runtime, CrossInk's **Minimal** & **Dashboard** themes, restored **5-slot Bottom Status Bar**, **Focus Reading**, **Controls 2.0**, **Reading Statistics**, and **Nearby CIFT Transfer**, alongside CrossPlay's **26 games and 8 apps** (including the **11-mode Tabletop suite**).
+3. **Unified Reader Experience Across Three Upstreams**: CrossPoint's EPUB/XTC engine and SD plugin runtime, CrossInk's **Minimal** & **Dashboard** themes, restored **5-slot Bottom Status Bar**, **Focus Reading**, **Controls 2.0**, **Reading Statistics**, and **Nearby CIFT Transfer**, alongside CrossPlay's games and apps shelf, **EinkBoy** (opt-in), and the **11-mode Tabletop suite**.
 4. **Broad Hardware & Safe Flashing Coverage**: Ships verified release images for **X4 Pro**, **BOOX Picco** (preserving vendor `safeboot` via app-only `0xE0000` writes), and **EEGO A4 / A4 Lite**, backed by all-PSRAM wolfSSL TLS buffers, PSRAM display shadow buffers, hardened OPDS parsing, and zero-rebuild USB tooling.
 
 For a file-by-file breakdown of everything XMarginalia adds or changes relative to CrossPoint, CrossInk, and CrossPlay, see [docs/xmarginalia-differences.md](docs/xmarginalia-differences.md) and [docs/picco.md](docs/picco.md).
@@ -106,14 +106,14 @@ In addition to **PLAY NEARBY** multiplayer games, readers can exchange books and
 
 - **Onyx BOOX Picco (`picco` / `gh_release_picco`)**: Native 480×800 portrait layout, TMA525C touch, Up/Down side keys, warm/cool frontlight, hardware sleep toggle switch, `FREEINK_FB_PSRAM=1` framebuffers, absolute grayscale clearing order, and strict `0xE0000` app-only upload/build guards (`scripts/app_only_upload.py` + `scripts_local/app_slot_guard.py`) that keep the factory bootloader, NVS, and `safeboot` recovery partition (`0x20000`) intact. See [docs/picco.md](docs/picco.md).
 - **EEGO Reader A4 / A4 Lite (`eego_a4` / `gh_release_eego_a4`)**: 768×552 UC8279C panel + GSLX680 touch with `500 ms` controller idle, `400 ms` wake hold + `+400 ms` hold duration, slim inset bottom progress bar respecting rounded glass corners, automatic `HALF_REFRESH` cleanup when leaving the reader, and factory MAC UID readout (`HalSystem::getEegoUid()`) in **About**.
-- **`freeink-sdk` (`glintux/freeink-sdk`, branch `xmarginalia/sdk-20261117`)**: Moves wolfSSL allocations (`ensureWolfAllocators()`) and display `_asyncShadow` buffers into external PSRAM across **all** `BOARD_HAS_PSRAM` boards (freeing ~40–60 KB of internal DRAM for Wi-Fi DMA RX/TX buffers during simultaneous TLS sessions) and adds OPDS feed/auth/error-logging fixes.
+- **`freeink-sdk` (`glintux/freeink-sdk`, branch `einkboy-fast-refresh`)**: Moves wolfSSL allocations (`ensureWolfAllocators()`) and display `_asyncShadow` buffers into external PSRAM across **all** `BOARD_HAS_PSRAM` boards (freeing ~40–60 KB of internal DRAM for Wi-Fi DMA RX/TX buffers during simultaneous TLS sessions), adds OPDS feed/auth/error-logging fixes, and adds opt-in game-mode refresh primitives (`TURBO` scaled DU/Mode-3 LUTs, changed-rectangle diff windowing, UC8279 `pulseScan`, and a 40 MHz SPI clock hook) isolated from reader refreshes.
 - **Upstream Reliability Sync**: Captures CrossPlay `v1.15.1` panel/reader/app fixes (`#4362` retained grayscale overlay & reader refresh scopes, `#4469` SD font-cache release, `#4444` bottom margin, `#4460` `OptionPopup` scroll, `#4473` plugin `<` chevron, `#4450` Show File Extensions, `#4509` Hide New Files in Recent & Settings Refresh Library, `ClockFloor` build-date floor, `HttpDownloader` unified door, Study paging/glyph lists, Notes edit label, Wikipedia install margins).
 
 ---
 
 ## What is on it
 
-**XMarginalia** preserves upstream CrossPlay's **26 games and 8 apps** shelf alongside **Tabletop**'s 10 competitive games and 4 sandbox tools (experimental `apps_local/rss/` is intentionally omitted to preserve flash headroom):
+**XMarginalia** carries **27 Games shelf entries and 8 apps** alongside **Tabletop**'s 10 competitive games and 4 sandbox tools (experimental `apps_local/rss/` is intentionally omitted to preserve flash headroom):
 
 ### Games
 
@@ -145,7 +145,7 @@ In addition to **PLAY NEARBY** multiplayer games, readers can exchange books and
 | **Underhand**    | The 2017 cult card game: bribe, sacrifice, dodge the police, summon a god.   |
 | **Wordle**       | Six guesses for the day's word, with every past day in an archive.           |
 | **Tabletop**     | 10 classic board, tile & dice games plus a virtual sandbox, solo/2P/nearby.  |
-| **EinkBoy**      | Game Boy & Game Boy Color emulator for `.gb`/`.gbc` ROMs on your SD card.    |
+| **EinkBoy**      | Game Boy & Game Boy Color emulator for `.gb`/`.gbc` ROMs on your SD card (hidden by default; enable in Games). |
 
 ### Tabletop Suite
 
@@ -167,7 +167,7 @@ In addition to **PLAY NEARBY** multiplayer games, readers can exchange books and
 | **Calculator**  | A calculator with keys the size of a thumb, and the sums you already did. |
 | **Notes**       | Lists you tick with one hand, kept as plain text files on the card.      |
 
-Don't want all of them? Tap **GAMES** or **APPS** at the top of the list on your device and untick what you don't play.
+Don't want all of them—or want to enable **EinkBoy**? Tap **GAMES** or **APPS** at the top of the list on your device to tick/untick entries (`EINKBOY` starts unchecked by default and stays visible once enabled).
 
 ### Two devices, nothing to type
 

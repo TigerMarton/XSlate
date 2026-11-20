@@ -24,9 +24,9 @@ XMarginalia targets ESP32-S3 e-ink readers (`platformio.ini` + `freeink-sdk`) an
 
 ---
 
-## 2. Submodule `freeink-sdk` Customizations (`xmarginalia/sdk-20261117`)
+## 2. Submodule `freeink-sdk` Customizations (`einkboy-fast-refresh`)
 
-XMarginalia rebases its SDK changes cleanly onto CrossPlay's `freeink-sdk` (`64f79e1`, `origin/fix/chrome-margins-1151`):
+XMarginalia builds on CrossPlay's `freeink-sdk` (`64f79e1`, `origin/fix/chrome-margins-1151`) and tracks `glintux/freeink-sdk` branch `einkboy-fast-refresh` (`xmarginalia/sdk-20261117` + game-mode fast-refresh additions):
 
 1. **All-PSRAM wolfSSL Allocators (`libs/network/SecureNet/src/SecureClient.cpp`)**:
    - Registers custom `XMALLOC`/`XFREE`/`XREALLOC` hooks via `ensureWolfAllocators()` using `psramFound()` and `heap_caps_malloc(..., MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)` for **all** `BOARD_HAS_PSRAM` devices (X4 Pro, Sticky, PaperMono, Picco, EEGO A4), rather than CrossPlay's Picco-only `src/network/WolfsslPsramAllocators.h`.
@@ -35,6 +35,9 @@ XMarginalia rebases its SDK changes cleanly onto CrossPlay's `freeink-sdk` (`64f
    - Allocates `_asyncShadow = allocFrameBufferStorage()` with `MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT`, preventing a 48 KB DRAM hit during async display refreshes.
 3. **OPDS Parser & Client Improvements (`libs/network/Opds/`)**:
    - XMarginalia enhancements in `OpdsParser.{h,cpp}`, `Opds2Parser.cpp`, `OpdsClient.cpp`, and `OpenSearchDescParser.cpp` for feed parsing, Basic Auth / OPDS acquisition handling, and PSRAM Expat friendliness.
+4. **Opt-In Game-Mode Fast Refresh Primitives (`FreeInkDisplay`, `PanelDriver`, `Uc8279X4Driver`, `Uc8179Driver`, `Ssd2677Driver`, `Ssd1677Driver`, `EpdBus`)**:
+   - Adds `setFastRefreshTuning()`, `setFastRefreshDuScale()`, `setFastRefreshDiffWindow()`, `setDisplaySpiHz()`, `maxGameSpiHz()`, overlapped `triggerDisplay()` / `completeDisplay()`, and `Uc8279X4Driver::pulseScan()` single-pulse drive with PSRAM plane staging (`endPulseDrive()` restores stock controller/window/power state).
+   - Isolated behind opt-in game flags so normal e-reader text AA, grayscale image waveforms, and `supportsAsyncDisplay()` on Picco/Sticky remain untouched.
 
 ---
 
@@ -109,10 +112,11 @@ See [companion.md](companion.md) and [server/companion-bridge/README.md](../serv
 
 ---
 
-## 9. Games, Apps, and the 11-Mode Tabletop Suite
+## 9. Games, Apps, EinkBoy, and the 11-Mode Tabletop Suite
 
 XMarginalia carries CrossPlay's **25 standalone games** and **8 productivity/reference apps** (`Chess`, `Battleship`, `Connections`, `Solitaire`, `Hearts`, `D&Diagrams`, `Insider`, `Jaipur`, `Murdle`, `Checkers`, `Connect Four`, `Yahtzee`, `Knucklebones`, `Minesweeper`, `Sudoku`, `Picross`, `Sea Salt`, `Toy Battle`, `Forehead`, `Trivia`, `Wavelength`, `Go`, `Hex`, `Underhand`, `Wordle`; plus `Study`, `Hacker News`, `xkcd`, `Instapaper`, `Wallpapers`, `Wikipedia`, `Calculator`, `Notes`), and adds:
 
+- **EinkBoy (`src/apps_local/einkboy/`, [einkboy.md](apps/einkboy.md))**: Game Boy (DMG via `lib/PeanutGB`) and Game Boy Color (CGB via `lib/WalnutCGB`) emulator scanning `.gb`/`.gbc` ROMs from the SD card, with persistent SRAM saves, multi-touch D-pad + A/B (`HalGPIO::getTouchSnapshot()`), CGB Bayer/noise dithering, `STANDARD`/`FAST`/`TURBO`/`PULSE` refresh presets, and `20`/`40 MHz` SPI bus speed. Registered in `kGames` with `hiddenByDefault = true` so it starts **unchecked** in Games until enabled by the user (persisted as `+EINKBOY` in `/.crosspoint/shelf-hidden.cfg`).
 - **Tabletop Suite (`src/apps_local/tabletop/`, [tabletop.md](apps/tabletop.md))**: A paginated e-ink game lobby adding **10 full competitive games** — **Reversi / Othello**, **Mancala / Kalah**, **Nine Men's Morris**, **Onitama**, **Liar's Dice / Perudo**, **Dobutsu Shogi**, **Backgammon**, **Santorini**, **Quoridor**, and **Dominoes** (each with Solo AI, 2-player pass-and-play with 180° flip or `[ CONCEAL ]`/`[ PEEK ]`, and ESP-NOW **PLAY NEARBY** via `LinkPlay.h` IDs `0x0C01`–`0x0C0A`) — plus a **Tabletop Sandbox** (Dice Cup, 52-card Playing Cards, 4-player Life/Point Counters, Freeform 8x8 Token Board).
 - **Deliberate Exclusion**: XMarginalia omits CrossPlay's experimental `apps_local/rss/` feed reader to preserve flash headroom and avoid network-parser bloat alongside ABS/OPDS/Companion.
 
