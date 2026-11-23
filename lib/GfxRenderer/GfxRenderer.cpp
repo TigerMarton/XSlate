@@ -283,6 +283,7 @@ int GfxRenderer::resolveTextFontId(const int fontId, const char* text, const Epd
     return fontId;  // unknown primary or fallback not loaded — let the caller handle it
   }
   const EpdFontFamily& primary = fontIt->second;
+  if (primary.hasGlyphFallback()) return fontId;
   const EpdFontFamily& fallback = fallbackIt->second;
   const char* cursor = text;
   uint32_t cp;
@@ -305,16 +306,17 @@ void GfxRenderer::prewarmFallbackText(const int fontId, const TextGetter getter,
   if (getter == nullptr || textCount == 0) {
     return;
   }
-  // Resolve the fallback id from the first string that actually redirects; a
-  // screen with no non-Latin strings resolves nothing and this is a no-op.
   int fallbackFontId = fontId;
-  for (uint32_t i = 0; i < textCount && fallbackFontId == fontId; i++) {
-    const char* text = getter(ctx, i);
-    if (text == nullptr || *text == '\0') continue;
-    fallbackFontId = resolveTextFontId(fontId, text, style);
-  }
-  if (fallbackFontId == fontId) {
-    return;
+  const auto primary = fontMap.find(fontId);
+  if (primary == fontMap.end()) return;
+  if (!primary->second.hasGlyphFallback()) {
+    // Default can redirect a whole string to the reader's SD font.
+    for (uint32_t i = 0; i < textCount && fallbackFontId == fontId; i++) {
+      const char* text = getter(ctx, i);
+      if (!text || !*text) continue;
+      fallbackFontId = resolveTextFontId(fontId, text, style);
+    }
+    if (fallbackFontId == fontId) return;
   }
   const auto sdIt = sdCardFonts_.find(fallbackFontId);
   if (sdIt == sdCardFonts_.end()) {
@@ -473,10 +475,9 @@ static void renderCharScaled(const GfxRenderer& renderer, GfxRenderer::RenderMod
                              const int scaleDen) {
   if (renderer.grayPlanesAreAbsolute()) renderMode = GfxRenderer::BW;
   EpdGlyph solidFallback;
-  const EpdGlyph* glyph = fontFamily.getGlyphMetrics(cp, solidFallback, style);
+  const EpdFontData* fontData = nullptr;
+  const EpdGlyph* glyph = fontFamily.getGlyphMetrics(cp, solidFallback, style, &fontData);
   if (!glyph) return;
-
-  const EpdFontData* fontData = fontFamily.getData(style);
   if (glyph == &solidFallback) {
     renderer.fillRect(cursorX + glyph->left * scaleNum / scaleDen, cursorY - glyph->top * scaleNum / scaleDen,
                       (glyph->width * scaleNum + scaleDen - 1) / scaleDen,
@@ -533,13 +534,13 @@ static void renderCharImpl(const GfxRenderer& renderer, GfxRenderer::RenderMode 
                            const bool pixelState, const EpdFontFamily::Style style) {
   if (renderer.grayPlanesAreAbsolute()) renderMode = GfxRenderer::BW;
   EpdGlyph solidFallback;
-  const EpdGlyph* glyph = fontFamily.getGlyphMetrics(cp, solidFallback, style);
+  const EpdFontData* fontData = nullptr;
+  const EpdGlyph* glyph = fontFamily.getGlyphMetrics(cp, solidFallback, style, &fontData);
   if (!glyph) {
-    LOG_ERR("GFX", "No glyph for codepoint %d", cp);
+    if (!fontFamily.hasGlyphFallback()) LOG_ERR("GFX", "No glyph for codepoint %d", cp);
     return;
   }
 
-  const EpdFontData* fontData = fontFamily.getData(style);
   const bool is2Bit = fontData->is2Bit;
   const uint8_t width = glyph->width;
   const uint8_t height = glyph->height;
@@ -679,7 +680,7 @@ int GfxRenderer::getTextWidth(const int fontId, const char* text, const EpdFontF
   // Redirected to the SD fallback: batch-load the string's glyphs so the
   // per-codepoint measurement loop below doesn't fault them in one SD read
   // at a time (#2725).
-  if (resolvedFontId != fontId) {
+  if (resolvedFontId != fontId || fontIt->second.hasGlyphFallback()) {
     ensureSdGlyphsResident(resolvedFontId, renderedText, style, true);
   }
 
@@ -729,18 +730,16 @@ void GfxRenderer::drawText(const int fontId, const int x, const int y, const cha
     return;
   }
 
-  // Redirected to the SD fallback: batch-load the string's glyphs so the draw
-  // loop below doesn't fault them in one SD read at a time (#2725).
-  if (resolvedFontId != fontId) {
-    ensureSdGlyphsResident(resolvedFontId, renderedText, style, false);
-  }
-
   const auto fontIt = fontMap.find(resolvedFontId);
   if (fontIt == fontMap.end()) {
     LOG_ERR("GFX", "Font %d not found", resolvedFontId);
     return;
   }
   const auto& font = fontIt->second;
+  // Batch-load SD UI glyphs before the loop so a label uses one prewarm pass.
+  if (resolvedFontId != fontId || font.hasGlyphFallback()) {
+    ensureSdGlyphsResident(resolvedFontId, renderedText, style, false);
+  }
 
   const char* textCursor = renderedText;
   uint32_t cp;
@@ -775,6 +774,11 @@ void GfxRenderer::drawText(const int fontId, const int x, const int y, const cha
       cp = font.applyLigatures(cp, textCursor, style);
     }
 
+    EpdGlyph solidFallback;
+    const EpdGlyph* glyph = font.getGlyphMetrics(cp, solidFallback, style);
+    // Neither the UI font nor its built-in fallback covers cp.
+    if (!glyph && font.hasGlyphFallback()) continue;
+
     // Differential rounding: snap (previous advance + current kern) as one unit so
     // identical character pairs always produce the same pixel step regardless of
     // where they fall on the line.
@@ -782,9 +786,6 @@ void GfxRenderer::drawText(const int fontId, const int x, const int y, const cha
       const auto kernFP = font.getKerning(prevCp, cp, style);  // 4.4 fixed-point kern
       lastBaseX += fp4::toPixel(prevAdvanceFP + kernFP) + trackingBetween(prevCp, cp, tracking);
     }
-
-    EpdGlyph solidFallback;
-    const EpdGlyph* glyph = font.getGlyphMetrics(cp, solidFallback, style);
 
     lastBaseLeft = glyph ? glyph->left : 0;
     lastBaseWidth = glyph ? glyph->width : 0;
@@ -2319,7 +2320,8 @@ int GfxRenderer::getTextAdvanceX(const int fontId, const char* text, EpdFontFami
     const auto& font = fontIt->second;
     while (uint32_t cp = utf8NextCodepoint(reinterpret_cast<const uint8_t**>(&text))) {
       // RTL vowel marks (niqqud/harakat) and combining marks are zero-advance overlays in drawText.
-      if (BidiUtils::isTransparentMark(cp) || utf8IsCombiningMark(cp)) {
+      if (BidiUtils::isTransparentMark(cp) || utf8IsCombiningMark(cp) ||
+          (font.hasGlyphFallback() && !font.hasCodepoint(cp, style))) {
         continue;
       }
       const uint32_t smallCapCp = (style & EpdFontFamily::SMALL_CAPS) ? utf8SmallCapsUpper(cp) : cp;
@@ -2352,6 +2354,7 @@ int GfxRenderer::getTextAdvanceX(const int fontId, const char* text, EpdFontFami
   int widthPx = 0;
   int32_t prevAdvanceFP = 0;  // 12.4 fixed-point: prev glyph's advance + next kern for snap
   const auto& font = fontIt->second;
+  if (font.hasGlyphFallback()) ensureSdGlyphsResident(resolvedFontId, text, style, true);
   while ((cp = utf8NextCodepoint(reinterpret_cast<const uint8_t**>(&text)))) {
     // RTL vowel marks (niqqud/harakat) are zero-advance overlays in drawText — no width.
     if (BidiUtils::isTransparentMark(cp)) {
@@ -2368,15 +2371,17 @@ int GfxRenderer::getTextAdvanceX(const int fontId, const char* text, EpdFontFami
       cp = font.applyLigatures(cp, text, style);
     }
 
+    EpdGlyph solidFallback;
+    const EpdGlyph* glyph = font.getGlyphMetrics(cp, solidFallback, style);
+    // Neither the UI font nor its built-in fallback covers cp.
+    if (!glyph && font.hasGlyphFallback()) continue;
+
     // Differential rounding: snap (previous advance + current kern) together,
     // matching drawText so measurement and rendering agree exactly.
     if (prevCp != 0) {
       const auto kernFP = font.getKerning(prevCp, cp, style);  // 4.4 fixed-point kern
       widthPx += fp4::toPixel(prevAdvanceFP + kernFP) + trackingBetween(prevCp, cp, tracking);
     }
-
-    EpdGlyph solidFallback;
-    const EpdGlyph* glyph = font.getGlyphMetrics(cp, solidFallback, style);
     prevAdvanceFP = glyph ? glyph->advanceX : 0;
     if ((style & (EpdFontFamily::SUP | EpdFontFamily::SUB)) != 0) {
       prevAdvanceFP = (prevAdvanceFP + 1) / 2;
@@ -2501,18 +2506,17 @@ void GfxRenderer::drawTextRotated90CW(const int fontId, const int x, const int y
 
   // Route non-Latin strings to the fallback font (see resolveTextFontId).
   const int resolvedFontId = resolveTextFontId(fontId, text, style);
-  // Redirected to the SD fallback: batch-load the string's glyphs so the draw
-  // loop below doesn't fault them in one SD read at a time (#2725).
-  if (resolvedFontId != fontId) {
-    ensureSdGlyphsResident(resolvedFontId, text, style, false);
-  }
   const auto fontIt = fontMap.find(resolvedFontId);
   if (fontIt == fontMap.end()) {
     LOG_ERR("GFX", "Font %d not found", resolvedFontId);
     return;
   }
-
   const auto& font = fontIt->second;
+  // Redirected to the SD fallback: batch-load the string's glyphs so the draw
+  // loop below doesn't fault them in one SD read at a time (#2725).
+  if (resolvedFontId != fontId || font.hasGlyphFallback()) {
+    ensureSdGlyphsResident(resolvedFontId, text, style, false);
+  }
 
   int lastBaseY = y;
   int lastBaseLeft = 0;
@@ -2547,15 +2551,17 @@ void GfxRenderer::drawTextRotated90CW(const int fontId, const int x, const int y
 
     cp = font.applyLigatures(cp, text, style);
 
+    EpdGlyph solidFallback;
+    const EpdGlyph* glyph = font.getGlyphMetrics(cp, solidFallback, style);
+    // Neither the UI font nor its built-in fallback covers cp.
+    if (!glyph && font.hasGlyphFallback()) continue;
+
     // Differential rounding: snap (previous advance + current kern) as one unit,
     // subtracting for the rotated coordinate direction.
     if (prevCp != 0) {
       const auto kernFP = font.getKerning(prevCp, cp, style);  // 4.4 fixed-point kern
       lastBaseY -= fp4::toPixel(prevAdvanceFP + kernFP);       // snap 12.4 fixed-point to nearest pixel
     }
-
-    EpdGlyph solidFallback;
-    const EpdGlyph* glyph = font.getGlyphMetrics(cp, solidFallback, style);
 
     lastBaseLeft = glyph ? glyph->left : 0;
     lastBaseWidth = glyph ? glyph->width : 0;

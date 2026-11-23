@@ -57,6 +57,7 @@
 #include "WebDAVHandler.h"
 #include "WifiCredentialStore.h"
 #include "WifiPowerSaveGuard.h"
+#include "activities/RenderLock.h"
 #include "apps_local/wallpapers/WallpapersCore.h"
 #include "html/FilesPageHtml.generated.h"
 #include "html/FontsPageHtml.generated.h"
@@ -512,7 +513,7 @@ class CrossPointWebServer::RouteHandler final : public RequestHandler {
   CrossPointWebServer& owner_;
 };
 
-void CrossPointWebServer::begin() {
+void CrossPointWebServer::begin(GfxRenderer* renderer) {
   if (running) {
     LOG_DBG("WEB", "Web server already running");
     return;
@@ -526,6 +527,12 @@ void CrossPointWebServer::begin() {
   if (!isStaConnected && !isInApMode) {
     LOG_DBG("WEB", "Cannot start webserver - no valid network (mode=%d, status=%d)", wifiMode, WiFi.status());
     return;
+  }
+
+  if (renderer != nullptr) {
+    RenderLock lock;
+    // Any transfer route can replace or delete a file that a loaded font reads.
+    sdFontSystem.releaseForStorage(*renderer);
   }
 
   // Store AP mode flag for later use (e.g., in handleStatus)

@@ -1,7 +1,6 @@
 #include "CalibreConnectActivity.h"
 
 #include <ESPmDNS.h>
-#include <FontCacheManager.h>
 #include <GfxRenderer.h>
 #include <I18n.h>
 #include <WiFi.h>
@@ -90,18 +89,8 @@ void CalibreConnectActivity::startWebServer() {
     LOG_DBG("CAL", "mDNS started: http://%s.local/", devicehost::mdnsName());
   }
 
-  // Heap-critical allocation: SD-font caches retained for the CJK UI fallback
-  // are rebuildable — release them (again: the WiFi selection screen may have
-  // repopulated them rendering a CJK SSID) so the server object doesn't abort
-  // on OOM. See CrossPointWebServerActivity::startWebServer().
-  if (auto* fcm = renderer.getFontCacheManager()) {
-    LOG_DBG("CAL", "Free heap before SD font cache release: %d bytes", ESP.getFreeHeap());
-    fcm->releaseSdFontCaches();
-    LOG_DBG("CAL", "Free heap before server alloc: %d bytes", ESP.getFreeHeap());
-  }
-
   webServer.reset(new CrossPointWebServer(CrossPointWebServer::Surface::Full));
-  webServer->begin();
+  webServer->begin(renderer);
 
   if (webServer->isRunning()) {
     state = CalibreConnectState::SERVER_RUNNING;
