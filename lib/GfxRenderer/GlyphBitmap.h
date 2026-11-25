@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cstdint>
 
+#include "TextDarkness.h"
+
 // Glyph rasterizer that resolves orientation, clipping and framebuffer
 // addressing once per glyph instead of once per pixel. It has no dependency
 // on GfxRenderer so it can be unit-tested on the host.
@@ -92,13 +94,24 @@ __attribute__((always_inline)) inline void paint(uint8_t* buffer, int destinatio
 //   every plane.
 // Clipping happens before pixel decoding, so fully hidden glyphs cost nothing.
 inline void draw(const uint8_t* bitmap, int width, int height, bool twoBit, Plane plane, bool state,
-                 const Target& target, Clip clip) {
+                 const Target& target, Clip clip, uint8_t darkness = 0) {
   // Bit n of levels set means source value n is painted.
   uint8_t levels = 0x02;
   bool clearBits = state;
   if (twoBit) {
     levels = plane == Plane::BW ? 0x0e : plane == Plane::GrayMSB ? 0x06 : 0x04;
     if (plane != Plane::BW) clearBits = false;
+  }
+
+  // Remap the four source-level masks once per glyph, keeping the pixel
+  // loop unchanged. BW and 1-bit glyphs retain their existing output.
+  if (twoBit && plane != Plane::BW && darkness != 0) {
+    const uint8_t originalLevels = levels;
+    levels = 0;
+    for (uint8_t ink = 1; ink <= 3; ++ink) {
+      const uint8_t mapped = textDarkness::coverage(ink, darkness);
+      if (originalLevels & (1u << mapped)) levels |= 1u << ink;
+    }
   }
 
   // Intersect with the glyph bounds, then with the panel width and the

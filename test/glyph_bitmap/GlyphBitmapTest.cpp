@@ -39,10 +39,10 @@ struct Rect {
 };
 
 void compare(int orientation, int rotation, bool twoBit, Plane plane, bool state, int width, int height, int x, int y,
-             int originY, int rows, Rect clip) {
+             int originY, int rows, Rect clip, uint8_t darkness = 0) {
   SCOPED_TRACE(::testing::Message() << orientation << ',' << rotation << ',' << twoBit << ',' << static_cast<int>(plane)
                                     << ',' << state << " size=" << width << 'x' << height << " at=" << x << ',' << y
-                                    << " band=" << originY << ',' << rows);
+                                    << " band=" << originY << ',' << rows << " dark=" << static_cast<int>(darkness));
   const auto [dxX, dxY, dyX, dyY] = AXES[rotation];
   const glyphBitmap::Frame logical{x, y, dxX, dxY, dyX, dyY};
   std::vector<uint8_t> bitmap((width * height * (twoBit ? 2 : 1) + 7) / 8);
@@ -62,7 +62,9 @@ void compare(int orientation, int rotation, bool twoBit, Plane plane, bool state
       bool draw = false;
       bool black = state;
       if (twoBit) {
-        const int value = 3 - ((bitmap[source / 4] >> ((3 - source % 4) * 2)) & 3);
+        const uint8_t rawInk = (bitmap[source / 4] >> ((3 - source % 4) * 2)) & 3;
+        const uint8_t ink = (plane != Plane::BW && darkness != 0) ? textDarkness::coverage(rawInk, darkness) : rawInk;
+        const int value = 3 - ink;
         if (plane == Plane::BW) draw = value < 3;
         if (plane == Plane::GrayLSB) draw = value == 1;
         if (plane == Plane::GrayMSB) draw = value == 1 || value == 2;
@@ -87,7 +89,7 @@ void compare(int orientation, int rotation, bool twoBit, Plane plane, bool state
   const auto [yx, yy] = physical(orientation, x + dyX, y + dyY);
   const glyphBitmap::Target target{
       actual.data() + 16, PANEL_WIDTH, STRIDE, originY, rows, {px, py, xx - px, xy - py, yx - px, yy - py}};
-  glyphBitmap::draw(bitmap.data(), width, height, twoBit, plane, state, target, local);
+  glyphBitmap::draw(bitmap.data(), width, height, twoBit, plane, state, target, local, darkness);
   EXPECT_EQ(expected, actual);
 }
 }  // namespace
@@ -121,6 +123,16 @@ TEST(GlyphBitmap, EmptyAndFullyClippedGlyphsDoNotWrite) {
       compare(orientation, rotation, true, Plane::BW, true, 0, 0, 0, 0, 0, 32, {0, 0, 40, 32});
       compare(orientation, rotation, true, Plane::BW, true, 11, 9, 100, 100, 0, 32, {0, 0, 40, 32});
       compare(orientation, rotation, true, Plane::BW, true, 11, 9, 0, 0, 0, 32, {12, 10, 15, 20});
+    }
+  }
+}
+
+TEST(GlyphBitmap, TextDarknessMatchesCoverageAcrossPlanes) {
+  for (uint8_t darkness : {uint8_t{1}, uint8_t{2}}) {
+    for (Plane plane : {Plane::BW, Plane::GrayLSB, Plane::GrayMSB}) {
+      for (int orientation = 0; orientation < 4; ++orientation) {
+        compare(orientation, 0, true, plane, true, 16, 13, 3, 5, 0, 32, {-20, -20, 60, 60}, darkness);
+      }
     }
   }
 }

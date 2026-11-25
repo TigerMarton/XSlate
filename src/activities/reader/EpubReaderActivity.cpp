@@ -2375,6 +2375,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
                                         const int orientedMarginRight, const int orientedMarginBottom,
                                         const int orientedMarginLeft) {
   const ReaderUtils::ReaderRefreshScope readerRefresh;
+  const GfxRenderer::TextDarknessScope darkness(renderer, SETTINGS.textDarkness);
   const auto t0 = millis();
   const int fontId = bookSettings.enabled ? SETTINGS.getReaderFontIdFor(bookSettings.effectiveSdFontFamilyName(),
                                                                         bookSettings.effectiveFontPointSize())
