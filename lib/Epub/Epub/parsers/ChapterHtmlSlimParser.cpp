@@ -2258,7 +2258,8 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
     }
     // A floated or oversized span opening a paragraph is a hand-made drop cap.
     if (self->tableDepth == 0 && self->dropCap.length == 0 && self->dropCap.spanDepth < 0 &&
-        self->partWordBufferIndex == 0 && self->currentTextBlock && self->currentTextBlock->isEmpty()) {
+        !self->dropCap.firstLetterPending && self->partWordBufferIndex == 0 && self->currentTextBlock &&
+        self->currentTextBlock->isEmpty()) {
       const uint8_t lines = dropCapLines(cssStyle);
       if (lines > 0) {
         self->dropCap.spanDepth = self->depth;
@@ -2421,6 +2422,9 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
       } else {
         const auto lead = static_cast<uint8_t>(s[i]);
         const int codepointLength = std::min(len - i, lead < 0x80 ? 1 : (lead < 0xE0 ? 2 : (lead < 0xF0 ? 3 : 4)));
+        if (self->dropCap.spanDepth >= 0 && self->dropCap.length == 0) {
+          self->dropCap.bold = self->effectiveBold;
+        }
         if (self->captureDropCapCodepoint(s + i, codepointLength)) {
           i += codepointLength - 1;
           continue;
