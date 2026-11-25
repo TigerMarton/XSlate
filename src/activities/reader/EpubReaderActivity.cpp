@@ -3887,6 +3887,7 @@ void EpubReaderActivity::openCompanionMenu(std::string selectedText, const bool 
     }
   }
   pendingCompanionSelectedText = std::move(selectedText);
+  pendingCompanionQuestion.clear();
   if (!pendingCompanionSelectedText.empty()) {
     const char* options[] = {tr(STR_AI_WHO_IS), tr(STR_AI_WHAT_IS), tr(STR_AI_EXPLAIN), tr(STR_AI_RECAP_STORY),
                              tr(STR_AI_RECAP_CHAPTER)};
@@ -3973,8 +3974,10 @@ void EpubReaderActivity::runPendingCompanionQuery() {
   }
   req.selectedText = pendingCompanionSelectedText;
   req.actionType = pendingCompanionActionType;
+  req.question = pendingCompanionQuestion;
   std::string().swap(pendingCompanionSelectedText);
   std::string().swap(pendingCompanionActionType);
+  std::string().swap(pendingCompanionQuestion);
   const std::string savedBookPath = epub->getPath();
 
   // Stop the BLE page turner and release rebuildable reader state (including
@@ -4027,7 +4030,38 @@ void EpubReaderActivity::runPendingCompanionQuery() {
     auto viewer = makeUniqueNoThrow<DictionaryDefinitionActivity>(renderer, mappedInput, title, body,
                                                                   /*htmlDefinition=*/false);
     if (viewer) {
-      startActivityForResult(std::move(viewer), [this](const ActivityResult&) { requestUpdate(); });
+      if (resp.ok && !resp.followUps.empty()) {
+        std::vector<std::string> followLabels;
+        followLabels.reserve(resp.followUps.size());
+        for (const auto& fu : resp.followUps) {
+          followLabels.push_back(fu.label);
+        }
+        lastCompanionFollowUps = resp.followUps;
+        viewer->enableFollowUps(std::move(followLabels));
+      } else {
+        lastCompanionFollowUps.clear();
+      }
+      startActivityForResult(std::move(viewer), [this](const ActivityResult& result) {
+        if (!result.isCancelled && std::holds_alternative<MenuResult>(result.data)) {
+          const int idx = std::get<MenuResult>(result.data).action;
+          if (idx >= 0 && static_cast<size_t>(idx) < lastCompanionFollowUps.size()) {
+            const auto& fu = lastCompanionFollowUps[static_cast<size_t>(idx)];
+            pendingCompanionActionType = fu.actionType;
+            if (fu.actionType == "who_is" || fu.actionType == "what_is") {
+              pendingCompanionSelectedText = fu.query;
+              pendingCompanionQuestion.clear();
+            } else {
+              pendingCompanionSelectedText.clear();
+              pendingCompanionQuestion = fu.query;
+            }
+            companionQueryPending = true;
+            lastCompanionFollowUps.clear();
+            return;
+          }
+        }
+        lastCompanionFollowUps.clear();
+        requestUpdate();
+      });
       return;
     }
     LOG_ERR("COMPANION", "OOM: DictionaryDefinitionActivity");

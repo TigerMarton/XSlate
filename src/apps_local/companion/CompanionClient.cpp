@@ -304,6 +304,9 @@ CompanionResponse CompanionClient::query(const CompanionQuery& req) {
   if (parseQueryResponse(rawResponse, result)) {
     result.answer = utf8FoldTypography(result.answer);
     result.positionLabel = utf8FoldTypography(result.positionLabel);
+    for (auto& fu : result.followUps) {
+      fu.label = utf8FoldTypography(fu.label);
+    }
     return result;
   }
 

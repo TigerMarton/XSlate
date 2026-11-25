@@ -50,7 +50,32 @@ XMarginalia includes an optional, spoiler-free **AI Companion** inside the EPUB 
 * An OpenAI-compatible inference backend (such as **LocalAI**, **llama.cpp**, or **vLLM**) reachable from the container.
 * Your EPUB library directory on the server host, and/or an **Audiobookshelf** instance.
 
-### Step 1: Run `companion-bridge` with Docker Compose
+### Step 1: Copy `server/companion-bridge/` to Your Server (`rsync`)
+
+If your Docker host is a separate machine on your LAN, sync `server/companion-bridge/` from the repo root using `rsync` (excluding caches, local virtualenvs, `.env` secrets, and persistent `data/`):
+
+```bash
+rsync -avz --progress \
+  --exclude '__pycache__/' \
+  --exclude '*.pyc' \
+  --exclude '.pytest_cache/' \
+  --exclude '.mypy_cache/' \
+  --exclude '.ruff_cache/' \
+  --exclude '.venv/' \
+  --exclude 'venv/' \
+  --exclude 'data/' \
+  --exclude '*.db' \
+  --exclude '*.sqlite*' \
+  --exclude '.env' \
+  --exclude '*.env' \
+  --exclude '.DS_Store' \
+  ./server/companion-bridge/ \
+  user@your-server:/srv/companion-bridge/
+```
+
+*(Add `-e 'ssh -p PORT'` if SSH uses a non-default port. On first setup, ensure the persistent `data/` directory on the server is writable by container UID `10004`: `mkdir -p /srv/companion-bridge/data && sudo chown -R 10004:10004 /srv/companion-bridge/data`.)*
+
+### Step 2: Run `companion-bridge` with Docker Compose
 
 Add an `ereader-companion` service alongside your LocalAI (or OpenAI-compatible) service in `docker-compose.yml`:
 
@@ -84,7 +109,7 @@ volumes:
 > [!TIP]
 > You can also run `./server/companion-bridge/scripts/generate-deploy-config.sh` to generate a `.env` file, a `docker-compose.yml` snippet, and a Caddy snippet interactively.
 
-### Step 2: Optional Caddy Reverse Proxy (Recommended for TLS)
+### Step 3: Optional Caddy Reverse Proxy (Recommended for TLS)
 
 If you want HTTPS on your LAN or use **Caddy** as a reverse proxy (for example, alongside an SSO gateway like Authelia), place the `/api/ereader/*` handler **before** any interactive `forward_auth` block so the e-reader can authenticate directly via `X-API-Key` (see [`server/companion-bridge/deploy/Caddyfile.snippet`](../server/companion-bridge/deploy/Caddyfile.snippet)):
 
@@ -106,7 +131,7 @@ companion.example.com {
 }
 ```
 
-### Step 3: Configure the E-Reader (`/.crosspoint/companion.json`)
+### Step 4: Configure the E-Reader (`/.crosspoint/companion.json`)
 
 Create `/.crosspoint/companion.json` on your e-reader's SD card:
 
@@ -129,7 +154,7 @@ For plain HTTP on a trusted local network (e.g., `192.168.1.50:8095`), set `"use
 }
 ```
 
-### Step 4: Verify & Sync
+### Step 5: Verify & Sync
 
 ```bash
 # Health check

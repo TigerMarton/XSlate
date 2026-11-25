@@ -31,6 +31,7 @@ class OptionPopup {
             std::function<void(int)> onSelect) {
     title = I18N.get(titleId);
     headline.clear();
+    wrapOptions = false;
     ownedStrings.resize(optionCount);
     for (int i = 0; i < optionCount; i++) {
       ownedStrings[i] = I18N.get(optionIds[i]);
@@ -42,6 +43,7 @@ class OptionPopup {
             std::function<void(int)> onSelect) {
     title = titleStr;
     headline.clear();
+    wrapOptions = false;
     ownedStrings.resize(optionCount);
     for (int i = 0; i < optionCount; i++) {
       ownedStrings[i] = options[i];
@@ -65,11 +67,12 @@ class OptionPopup {
     message = messageStr ? messageStr : "";
   }
 
-  void show(StrId titleId, const std::vector<std::string>& options, int currentIndex,
-            std::function<void(int)> onSelect) {
+  void show(StrId titleId, const std::vector<std::string>& options, int currentIndex, std::function<void(int)> onSelect,
+            bool allowWrap = false) {
     title = I18N.get(titleId);
     headline.clear();
     ownedStrings = options;
+    wrapOptions = allowWrap;
     activate(currentIndex, std::move(onSelect));
   }
 
@@ -245,7 +248,8 @@ class OptionPopup {
     props.headlineText.font = fui::GfxRendererTarget::FONT_BODY;
     props.headlineText.align = fui::TextAlign::Center;
     props.headlineText.maxLines = 3;
-    props.buttonText.font = fui::GfxRendererTarget::FONT_BODY;
+    props.buttonText.font = wrapOptions ? fui::GfxRendererTarget::FONT_SMALL : fui::GfxRendererTarget::FONT_BODY;
+    props.buttonText.maxLines = wrapOptions ? 2 : 1;
     const int16_t innerPadding = static_cast<int16_t>(metrics.optionPopupInnerPadding);
     props.padding = fui::Insets{innerPadding, innerPadding, innerPadding, innerPadding};
     props.gap = static_cast<int16_t>(metrics.optionPopupItemSpacing);
@@ -264,16 +268,27 @@ class OptionPopup {
     props.styles.focused = props.styles.normal;
     props.styles.active = props.styles.normal;
     props.styles.disabled = props.styles.normal;
-    props.buttonHeight =
-        fui::clampI16(target.lineHeight(fui::GfxRendererTarget::FONT_BODY) + metrics.optionPopupSelectionVPadding * 2);
 
-    // Fixed fraction of the screen, clamped by the theme's side margins; the
-    // old max-text-width sizing is gone, long labels wrap inside the buttons.
+    // Fixed fraction of the screen (expanded to side margins when wrapping long
+    // follow-up labels on small portrait panels).
     const auto safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
     const fui::Rect screen{fui::clampI16(safe.x), fui::clampI16(safe.y), fui::clampI16(safe.width),
                            fui::clampI16(safe.height)};
-    const int16_t width =
-        fui::clampI16(std::min<int>(screen.width * 3 / 4, screen.width - metrics.optionPopupDialogSideMargin * 2));
+    const int16_t maxDialogW = static_cast<int16_t>(screen.width - metrics.optionPopupDialogSideMargin * 2);
+    const int16_t width = fui::clampI16(wrapOptions ? maxDialogW : std::min<int>(screen.width * 3 / 4, maxDialogW));
+    const int16_t singleLineH = target.lineHeight(props.buttonText.font);
+    int16_t optionRows = 1;
+    if (wrapOptions) {
+      const int16_t btnContentW = static_cast<int16_t>(width - innerPadding * 2 - 12);
+      for (uint8_t i = 0; i < count; ++i) {
+        if (options[i].label &&
+            target.measureText(props.buttonText.font, options[i].label, props.buttonText).width > btnContentW) {
+          optionRows = 2;
+          break;
+        }
+      }
+    }
+    props.buttonHeight = fui::clampI16(singleLineH * optionRows + metrics.optionPopupSelectionVPadding * 2);
     props.visibleOptions = 1;
     const int singleOptionHeight = fui::optionDialogHeight(target, props, width);
     const int maxHeight = screen.height - metrics.optionPopupDialogSideMargin * 2;
@@ -330,6 +345,7 @@ class OptionPopup {
   }
 
   bool active = false;
+  bool wrapOptions = false;
   std::string title;
   std::string headline;
   std::string message;

@@ -23,6 +23,7 @@
 #include "ReaderActivity.h"
 #include "ReaderToolbarUi.h"
 #include "ReadingSessionStats.h"
+#include "apps_local/companion/CompanionCore.h"
 #include "components/OptionPopup.h"
 
 class EpubReaderActivity final : public ReaderActivity {
@@ -288,6 +289,8 @@ class EpubReaderActivity final : public ReaderActivity {
   bool companionQueryPending = false;
   std::string pendingCompanionSelectedText;
   std::string pendingCompanionActionType;
+  std::string pendingCompanionQuestion;
+  std::vector<companion::CompanionFollowUp> lastCompanionFollowUps;
   bool companionSyncMetaLoaded = false;
   Epub::SyncMetadata companionSyncMeta;
   std::string companionKoMd5;

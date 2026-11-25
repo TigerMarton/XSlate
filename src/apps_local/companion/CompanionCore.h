@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace companion {
 
@@ -40,13 +41,22 @@ struct CompanionQuery {
 
   std::string anchorText;
   std::string selectedText;
-  std::string actionType;  // "who_is", "what_is", "explain", "recap_chapter", "recap_story"
+  std::string
+      actionType;  // "who_is", "what_is", "explain", "recap_chapter", "recap_story", "chapter_story_fit", "follow_up"
+  std::string question;
+};
+
+struct CompanionFollowUp {
+  std::string label;
+  std::string actionType;
+  std::string query;
 };
 
 struct CompanionResponse {
   bool ok = false;
   std::string answer;
   std::string positionLabel;
+  std::vector<CompanionFollowUp> followUps;
   std::string errorMessage;
 };
 

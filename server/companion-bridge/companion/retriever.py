@@ -17,7 +17,7 @@ Combines:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 import re
 import threading
@@ -34,6 +34,7 @@ class RetrievalResult:
     cutoff: CutoffResolution
     selected_chunks: list[TextChunk]
     first_mention_chunk: TextChunk | None
+    earlier_chunks: list[TextChunk] = field(default_factory=list)
 
 
 def _tokenize_bm25(text: str) -> list[str]:
@@ -67,6 +68,139 @@ def _sample_evenly(chunks: list[TextChunk], limit: int) -> list[TextChunk]:
             seen.add(idx)
             indices.append(idx)
     return [chunks[i] for i in indices]
+
+
+STOP_ENTITY_WORDS = frozenset(
+    {
+        "The", "And", "But", "For", "Nor", "Or", "Yet", "So", "In", "On", "At", "To", "From", "By", "With", "As",
+        "Into", "Like", "Through", "After", "Over", "Between", "Out", "Against", "During", "Without", "Before",
+        "Under", "Around", "Among", "He", "She", "They", "We", "You", "It", "His", "Her", "Their", "Our", "Your",
+        "Its", "Who", "What", "Where", "When", "Why", "How", "This", "That", "These", "Those", "There", "Here",
+        "Then", "Now", "Chapter", "Part", "Book", "Prologue", "Epilogue", "One", "Two", "Three", "Four", "Five",
+        "Once", "Perhaps", "However", "Well", "Wait", "Meanwhile", "Suddenly", "Yes", "No", "Still", "Even",
+        "Just", "Only", "Could", "Would", "Should", "May", "Might", "Must", "Can", "Will", "Did", "Does", "Was",
+        "Were", "Had", "Have", "Has", "Are", "Being", "Been", "Always", "Never", "Everyone", "Someone", "Anyone",
+        "Nothing", "Everything", "Something", "First", "Last", "Next", "Some", "Many", "Most", "Both", "Each",
+        "Every", "Any", "All", "Another", "Other", "More", "Much", "Such", "Very", "Rather", "Quite", "Instead",
+        "Though", "Although", "Because", "Since", "While", "Until", "Unless", "Except", "Besides", "Finally",
+        "Later", "Soon", "Almost", "Already", "Again", "Still", "Maybe", "Actually",
+    }
+)
+
+HONORIFIC_WORDS = frozenset(
+    {
+        "mr", "mrs", "ms", "miss", "dr", "prof", "professor", "sir", "lord", "lady", "master", "mistress",
+        "captain", "capt", "commander", "major", "colonel", "general", "sergeant", "lieutenant", "king",
+        "queen", "prince", "princess", "elder", "father", "mother", "brother", "sister", "saint",
+    }
+)
+
+
+def _strip_possessive(word: str) -> str:
+    return re.sub(r"(?:'s|’s|s'|s’)$", lambda m: "s" if m.group(0).startswith("s") else "", word)
+
+
+def _entity_search_patterns(target: str) -> list[re.Pattern[str]]:
+    clean = _strip_possessive(" ".join(target.split()).strip())
+    if not clean:
+        return []
+    patterns = [re.compile(r"\b" + re.escape(clean) + r"(?:'s|’s)?\b", flags=re.IGNORECASE)]
+    tokens = [
+        t for t in re.findall(r"[A-Za-z][A-Za-z'-]{1,}", clean)
+        if t.lower() not in HONORIFIC_WORDS and t.capitalize() not in STOP_ENTITY_WORDS and len(t) >= 3
+    ]
+    if len(tokens) > 1 or any(w.lower() in HONORIFIC_WORDS for w in clean.split()):
+        for tok in sorted(tokens, key=len, reverse=True):
+            patterns.append(re.compile(r"\b" + re.escape(tok) + r"(?:'s|’s)?\b", flags=re.IGNORECASE))
+    return patterns
+
+
+def extract_top_entities(texts: list[str], limit: int = 8) -> list[str]:
+    """Extract likely recurring proper nouns (preferring mid-sentence capitals)."""
+    mid_counts: dict[str, int] = {}
+    any_counts: dict[str, int] = {}
+    for text in texts:
+        for m in re.finditer(r"\b([A-Z][a-z]{2,}(?:\s+[A-Z][a-z]{2,})?)\b", text):
+            cand = m.group(1)
+            parts = cand.split()
+            if parts[0] in STOP_ENTITY_WORDS:
+                if len(parts) == 1:
+                    continue
+                cand = " ".join(parts[1:])
+            if cand in STOP_ENTITY_WORDS or len(cand) < 3:
+                continue
+            any_counts[cand] = any_counts.get(cand, 0) + 1
+            prefix = text[max(0, m.start() - 3) : m.start()]
+            # Treat as mid-sentence if preceded by lowercase/comma/quote-without-period
+            is_mid = bool(re.search(r"[a-z,;:\-]\s+$", prefix))
+            if is_mid or " " in cand:
+                mid_counts[cand] = mid_counts.get(cand, 0) + 1
+
+    ranked = sorted(
+        any_counts.keys(),
+        key=lambda c: (mid_counts.get(c, 0) > 0, mid_counts.get(c, 0), any_counts[c], len(c)),
+        reverse=True,
+    )
+    out: list[str] = []
+    for cand in ranked:
+        if len(out) >= limit:
+            break
+        if mid_counts.get(cand, 0) >= 1 or any_counts.get(cand, 0) >= 2:
+            out.append(cand)
+    return out
+
+
+def merge_adjacent_chunks(chunks: list[TextChunk]) -> list[TextChunk]:
+    """Stitch contiguous same-spine chunks, stripping 40-word indexer overlap."""
+    if not chunks:
+        return []
+    ordered = sorted(chunks, key=lambda c: (c.spine_index, c.chunk_index, c.char_start))
+    merged: list[TextChunk] = [ordered[0]]
+    for nxt in ordered[1:]:
+        cur = merged[-1]
+        if nxt.spine_index == cur.spine_index and nxt.char_start <= cur.char_end + 4:
+            cur_words = cur.text.split()
+            nxt_words = nxt.text.split()
+            overlap_k = 0
+            max_k = min(len(cur_words), len(nxt_words), 60)
+            for k in range(max_k, 2, -1):
+                if cur_words[-k:] == nxt_words[:k]:
+                    overlap_k = k
+                    break
+            if overlap_k > 0:
+                tail_text = " ".join(nxt_words[overlap_k:]).strip()
+                combined_text = (cur.text.rstrip() + " " + tail_text).strip() if tail_text else cur.text
+                merged[-1] = TextChunk(
+                    canonical_book_id=cur.canonical_book_id,
+                    spine_index=cur.spine_index,
+                    spine_href=cur.spine_href,
+                    chapter_title=cur.chapter_title,
+                    chunk_index=cur.chunk_index,
+                    char_start=cur.char_start,
+                    char_end=max(cur.char_end, nxt.char_end),
+                    chapter_total_chars=cur.chapter_total_chars,
+                    global_char_start=cur.global_char_start,
+                    global_char_end=max(cur.global_char_end, nxt.global_char_end),
+                    book_total_chars=cur.book_total_chars,
+                    text=combined_text,
+                )
+                continue
+        merged.append(nxt)
+    return merged
+
+
+def _pack_chunks_to_budget(chunks: list[TextChunk], max_chars: int) -> list[TextChunk]:
+    if max_chars <= 0 or not chunks:
+        return list(chunks)
+    out: list[TextChunk] = []
+    used = 0
+    for c in chunks:
+        c_len = len(c.text) + len(c.chapter_title) + 24
+        if out and used + c_len > max_chars:
+            break
+        out.append(c)
+        used += c_len
+    return out
 
 
 def _pick_unique(
@@ -121,6 +255,29 @@ class SpoilerFreeRetriever:
             for k in [k for k in self._chunk_vectors if k[0] == book_id]:
                 del self._chunk_vectors[k]
 
+    @staticmethod
+    def _current_chapter_chunks(eligible: list[TextChunk], cutoff: CutoffResolution) -> list[TextChunk]:
+        if not eligible:
+            return []
+        target_spine = cutoff.cutoff_spine_index
+        norm_title = " ".join((cutoff.matched_chapter_title or "").lower().split())
+        if norm_title:
+            in_ch = [
+                c
+                for c in eligible
+                if c.spine_index == target_spine
+                or (c.spine_index < target_spine and " ".join(c.chapter_title.lower().split()) == norm_title)
+            ]
+            # Keep only contiguous chapter run ending at target_spine
+            if in_ch:
+                spines = sorted({c.spine_index for c in in_ch})
+                contig_start = target_spine
+                while (contig_start - 1) in spines:
+                    contig_start -= 1
+                return [c for c in in_ch if c.spine_index >= contig_start]
+        in_ch = [c for c in eligible if c.spine_index == target_spine]
+        return in_ch if in_ch else list(eligible[-4:])
+
     def retrieve(
         self,
         book: ParsedBook,
@@ -128,7 +285,9 @@ class SpoilerFreeRetriever:
         action_type: str,
         selected_text: str = "",
         anchor_text: str = "",
+        question: str = "",
         top_k: int = 8,
+        max_context_chars: int = 10500,
     ) -> RetrievalResult:
         eligible = filter_and_truncate_chunks(book, cutoff)
         if not eligible:
@@ -136,29 +295,91 @@ class SpoilerFreeRetriever:
 
         action = (action_type or "who_is").strip().lower()
 
-        # Recap current chapter: sample across the entire current chapter up to the cutoff
-        # (opening + middle progression + trailing chunks at the reader's current page).
+        # Recap current chapter: full/merged current chapter so far (~80% budget)
+        # plus 1-2 immediate earlier-story anchors (~20% budget) for continuity.
         if action == "recap_chapter":
-            in_ch = [c for c in eligible if c.spine_index == cutoff.cutoff_spine_index]
-            pool = in_ch if in_ch else eligible
-            cap = max(top_k, 10)
-            if len(pool) <= cap:
-                chosen = list(pool)
-            else:
-                tail = pool[-3:]
-                head_pool = pool[:-3]
-                chosen = _sample_evenly(head_pool, cap - len(tail)) + tail
-            return RetrievalResult(cutoff=cutoff, selected_chunks=chosen, first_mention_chunk=None)
+            ch_chunks = self._current_chapter_chunks(eligible, cutoff)
+            first_ch_spine = ch_chunks[0].spine_index if ch_chunks else cutoff.cutoff_spine_index
+            earlier_pool = [c for c in eligible if c.spine_index < first_ch_spine]
 
-        # Recap story so far: sample across earlier chapters + recent progression + current page.
+            ch_budget = int(max_context_chars * 0.80)
+            earlier_budget = max_context_chars - ch_budget
+
+            merged_ch = merge_adjacent_chunks(ch_chunks)
+            if sum(len(c.text) for c in merged_ch) <= ch_budget:
+                chosen_ch = merged_ch
+            else:
+                cap = max(top_k, 10)
+                tail = ch_chunks[-3:]
+                head_pool = ch_chunks[:-3]
+                sampled = ([head_pool[0]] if head_pool else []) + _sample_evenly(head_pool[1:], max(0, cap - len(tail) - 1)) + tail
+                chosen_ch = _pack_chunks_to_budget(merge_adjacent_chunks(sampled), ch_budget)
+
+            chosen_earlier: list[TextChunk] = []
+            if earlier_pool and earlier_budget > 400:
+                entities = extract_top_entities([c.text for c in chosen_ch], limit=6)
+                seen_e: set[tuple[int, int]] = set()
+                _pick_unique([earlier_pool[-1]], chosen_earlier, seen_e, 1)
+                if entities:
+                    ranked_earlier = self._rank_chunks(book.canonical_book_id, earlier_pool[:-1], " ".join(entities))
+                    _pick_unique(ranked_earlier, chosen_earlier, seen_e, 2)
+                chosen_earlier = _pack_chunks_to_budget(merge_adjacent_chunks(chosen_earlier), earlier_budget)
+
+            return RetrievalResult(
+                cutoff=cutoff,
+                selected_chunks=chosen_ch,
+                first_mention_chunk=None,
+                earlier_chunks=chosen_earlier,
+            )
+
+        # Follow-up: connect the current chapter back to the wider story (~70% earlier story, ~30% current chapter).
+        if action == "chapter_story_fit":
+            ch_chunks = self._current_chapter_chunks(eligible, cutoff)
+            first_ch_spine = ch_chunks[0].spine_index if ch_chunks else cutoff.cutoff_spine_index
+            earlier_pool = [c for c in eligible if c.spine_index < first_ch_spine]
+
+            earlier_budget = int(max_context_chars * 0.70)
+            ch_budget = max_context_chars - earlier_budget
+
+            ch_anchor: list[TextChunk] = []
+            seen_ch: set[tuple[int, int]] = set()
+            if ch_chunks:
+                _pick_unique([ch_chunks[0]], ch_anchor, seen_ch, 1)
+                _pick_unique(ch_chunks[-2:], ch_anchor, seen_ch, 3)
+            chosen_ch = _pack_chunks_to_budget(merge_adjacent_chunks(ch_anchor), ch_budget)
+
+            chosen_earlier: list[TextChunk] = []
+            if earlier_pool:
+                entities = extract_top_entities([c.text for c in ch_chunks], limit=8)
+                seen_e: set[tuple[int, int]] = set()
+                _pick_unique([earlier_pool[-1]], chosen_earlier, seen_e, 1)
+                if entities:
+                    ranked_earlier = self._rank_chunks(book.canonical_book_id, earlier_pool, " ".join(entities))
+                    _pick_unique(ranked_earlier, chosen_earlier, seen_e, 5)
+                # Fill remaining earlier slots with spine milestones so broad arcs are represented
+                by_spine: dict[int, list[TextChunk]] = {}
+                for c in earlier_pool:
+                    by_spine.setdefault(c.spine_index, []).append(c)
+                milestones = [grp[len(grp) // 2] for _sp, grp in sorted(by_spine.items())]
+                _pick_unique(_sample_evenly(milestones, 4), chosen_earlier, seen_e, 8)
+                chosen_earlier.sort(key=lambda c: (c.spine_index, c.chunk_index))
+                chosen_earlier = _pack_chunks_to_budget(merge_adjacent_chunks(chosen_earlier), earlier_budget)
+
+            return RetrievalResult(
+                cutoff=cutoff,
+                selected_chunks=chosen_ch,
+                first_mention_chunk=None,
+                earlier_chunks=chosen_earlier,
+            )
+
+        # Recap story so far: sample representative chunks per chapter + recent progression, overlap-merged.
         if action == "recap_story":
-            cap = max(top_k, 12)
+            cap = max(top_k, 14)
             if len(eligible) <= cap:
                 chosen = list(eligible)
             else:
                 tail = eligible[-3:]
                 earlier = eligible[:-3]
-                # Pick one representative chunk per spine chapter first, then fill evenly if needed.
                 by_spine: dict[int, list[TextChunk]] = {}
                 for c in earlier:
                     by_spine.setdefault(c.spine_index, []).append(c)
@@ -167,54 +388,79 @@ class SpoilerFreeRetriever:
                 if len(sampled_earlier) < cap - len(tail):
                     sampled_earlier = _sample_evenly(earlier, cap - len(tail))
                 chosen = sampled_earlier + tail
-            chosen.sort(key=lambda c: (c.spine_index, c.chunk_index))
-            return RetrievalResult(cutoff=cutoff, selected_chunks=chosen, first_mention_chunk=None)
+            merged = _pack_chunks_to_budget(merge_adjacent_chunks(chosen), max_context_chars)
+            return RetrievalResult(cutoff=cutoff, selected_chunks=merged, first_mention_chunk=None)
+
+        # Custom follow-up question: retrieve across all eligible chunks up to cutoff.
+        if action == "follow_up":
+            q = (question or selected_text or anchor_text).strip()
+            cap = max(top_k, 8)
+            entities = extract_top_entities([q], limit=4)
+            rank_query = f"{q} {' '.join(entities)}".strip()
+            ranked = self._rank_chunks(book.canonical_book_id, eligible, rank_query)
+            chosen_f: list[TextChunk] = []
+            seen_f: set[tuple[int, int]] = set()
+            _pick_unique([eligible[-1]], chosen_f, seen_f, cap)
+            _pick_unique(ranked, chosen_f, seen_f, cap)
+            merged = _pack_chunks_to_budget(merge_adjacent_chunks(chosen_f), max_context_chars)
+            return RetrievalResult(cutoff=cutoff, selected_chunks=merged, first_mention_chunk=None)
 
         if action == "explain":
-            # Immediate local scene (last 3 chunks) + top semantic/lexical matches from earlier context
             cap = max(top_k, 8)
+            target = (selected_text or anchor_text).strip()
             local_tail = eligible[-3:]
             remaining = eligible[:-3]
-            ranked = self._rank_chunks(book.canonical_book_id, remaining, f"{selected_text} {anchor_text}".strip())
-            chosen: list[TextChunk] = []
-            seen: set[tuple[int, int]] = set()
-            _pick_unique(local_tail, chosen, seen, cap)
-            _pick_unique(ranked, chosen, seen, cap)
-            chosen.sort(key=lambda c: (c.spine_index, c.chunk_index))
-            return RetrievalResult(cutoff=cutoff, selected_chunks=chosen, first_mention_chunk=None)
+            entities = extract_top_entities([target], limit=4)
+            rank_query = f"{target} {' '.join(entities)}".strip()
+            ranked = self._rank_chunks(book.canonical_book_id, remaining, rank_query)
+            chosen_ex: list[TextChunk] = []
+            seen_ex: set[tuple[int, int]] = set()
+            _pick_unique(local_tail, chosen_ex, seen_ex, cap)
+            _pick_unique(ranked, chosen_ex, seen_ex, cap)
+            merged = _pack_chunks_to_budget(merge_adjacent_chunks(chosen_ex), max_context_chars)
+            return RetrievalResult(cutoff=cutoff, selected_chunks=merged, first_mention_chunk=None)
 
         # Entity / concept lookup (`who_is`, `what_is`):
-        # Combine: (1) first mention (introduction), (2) most recent mentions of target
-        # (active role right now), (3) immediate current-page chunk, and (4) top ranked matches.
+        # Rank strictly by the target entity/variants (never diluted by unrelated bottom-of-page prose),
+        # while still preserving the immediate current-page chunk explicitly.
         cap = max(top_k, 8)
         first_mention: TextChunk | None = None
         recent_mentions: list[TextChunk] = []
         target = selected_text.strip()
         if target:
-            pattern = re.compile(r"\b" + re.escape(target) + r"\b", flags=re.IGNORECASE)
-            matching = [c for c in eligible if pattern.search(c.text)]
+            matching: list[TextChunk] = []
+            seen_m: set[tuple[int, int]] = set()
+            for pat in _entity_search_patterns(target):
+                for c in eligible:
+                    key = (c.spine_index, c.chunk_index)
+                    if key not in seen_m and pat.search(c.text):
+                        seen_m.add(key)
+                        matching.append(c)
+                if len(matching) >= 3:
+                    break
             if matching:
+                matching.sort(key=lambda c: (c.spine_index, c.chunk_index))
                 first_mention = matching[0]
                 recent_mentions = list(reversed(matching[-3:]))
 
-        query_str = f"{selected_text} {anchor_text}".strip() or selected_text or anchor_text
-        ranked = self._rank_chunks(book.canonical_book_id, eligible, query_str, focus_term=target)
+        stripped_tokens = [
+            t for t in re.findall(r"[A-Za-z][A-Za-z'-]{1,}", _strip_possessive(target))
+            if t.lower() not in HONORIFIC_WORDS and len(t) >= 3
+        ]
+        query_str = " ".join(stripped_tokens) if stripped_tokens else (target or anchor_text)
+        ranked = self._rank_chunks(book.canonical_book_id, eligible, query_str, focus_term=" ".join(stripped_tokens) or target)
 
         chosen_list: list[TextChunk] = []
         seen_keys: set[tuple[int, int]] = set()
 
         if first_mention is not None:
             _pick_unique([first_mention], chosen_list, seen_keys, cap)
-        # Always include the immediate current-page chunk so the context of the tap is present
         _pick_unique([eligible[-1]], chosen_list, seen_keys, cap)
-        # Include recent mentions of the entity to capture their active role up to this page
         _pick_unique(recent_mentions, chosen_list, seen_keys, min(cap, len(chosen_list) + 2))
-        # Fill remaining slots with top semantic + BM25 matches
         _pick_unique(ranked, chosen_list, seen_keys, cap)
 
-        # Sort chronologically so the LLM sees the character's progression in story order
-        chosen_list.sort(key=lambda c: (c.spine_index, c.chunk_index))
-        return RetrievalResult(cutoff=cutoff, selected_chunks=chosen_list, first_mention_chunk=first_mention)
+        merged = _pack_chunks_to_budget(merge_adjacent_chunks(chosen_list), max_context_chars)
+        return RetrievalResult(cutoff=cutoff, selected_chunks=merged, first_mention_chunk=first_mention)
 
     def _rank_chunks(
         self,
@@ -286,74 +532,7 @@ class SpoilerFreeRetriever:
 class EntityMasker:
     """Masks proper nouns in retrieved chunks & query to prevent LLM parametric memory bleed."""
 
-    STOP_CAPITALS = frozenset(
-        {
-            "The",
-            "And",
-            "But",
-            "For",
-            "Nor",
-            "Or",
-            "Yet",
-            "So",
-            "In",
-            "On",
-            "At",
-            "To",
-            "From",
-            "By",
-            "With",
-            "As",
-            "Into",
-            "Like",
-            "Through",
-            "After",
-            "Over",
-            "Between",
-            "Out",
-            "Against",
-            "During",
-            "Without",
-            "Before",
-            "Under",
-            "Around",
-            "Among",
-            "He",
-            "She",
-            "They",
-            "We",
-            "You",
-            "It",
-            "His",
-            "Her",
-            "Their",
-            "Our",
-            "Your",
-            "Its",
-            "Who",
-            "What",
-            "Where",
-            "When",
-            "Why",
-            "How",
-            "This",
-            "That",
-            "These",
-            "Those",
-            "There",
-            "Here",
-            "Then",
-            "Now",
-            "Chapter",
-            "Part",
-            "Book",
-            "Prologue",
-            "Epilogue",
-            "One",
-            "Two",
-            "Three",
-        }
-    )
+    STOP_CAPITALS = STOP_ENTITY_WORDS
 
     def __init__(self, focus_entity: str = "", extra_entities: list[str] | None = None) -> None:
         self.forward_map: dict[str, str] = {}
@@ -388,26 +567,11 @@ class EntityMasker:
         return token
 
     def learn_from_texts(self, texts: list[str], max_entities: int = 16) -> None:
-        """Auto-detect recurring capitalized proper nouns in the retrieved excerpts."""
-        counts: dict[str, int] = {}
-        for t in texts:
-            for m in re.finditer(r"\b([A-Z][a-z]{2,}(?:\s+[A-Z][a-z]{2,})?)\b", t):
-                cand = m.group(1)
-                if cand in self.STOP_CAPITALS:
-                    continue
-                first_w = cand.split()[0]
-                if first_w in self.STOP_CAPITALS:
-                    cand = " ".join(cand.split()[1:])
-                if len(cand) >= 3 and cand not in self.STOP_CAPITALS:
-                    counts[cand] = counts.get(cand, 0) + 1
-
-        # Mask proper nouns that appear at least twice (or once if multi-word)
-        sorted_cands = sorted(counts.items(), key=lambda kv: (kv[1], len(kv[0])), reverse=True)
-        for cand, cnt in sorted_cands:
+        """Auto-detect recurring mid-sentence proper nouns in the retrieved excerpts."""
+        for cand in extract_top_entities(texts, limit=max_entities):
             if len(self.forward_map) >= max_entities:
                 break
-            if cnt >= 2 or " " in cand:
-                self._register(cand)
+            self._register(cand)
 
     def mask_text(self, text: str) -> str:
         if not text or not self.forward_map:

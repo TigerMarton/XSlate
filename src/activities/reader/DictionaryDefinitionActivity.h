@@ -11,6 +11,7 @@
 
 #include "ClipSelectionActivity.h"
 #include "activities/Activity.h"
+#include "components/OptionPopup.h"
 #include "util/ButtonNavigator.h"
 #include "util/Dictionary.h"
 
@@ -27,6 +28,7 @@ class DictionaryDefinitionActivity final : public Activity {
         htmlDefinition(htmlDefinition) {}
 
   bool enableLookup(Dictionary& dictionary, std::string&& query);
+  void enableFollowUps(std::vector<std::string> options);
 
   void onEnter() override;
   void onExit() override;
@@ -102,10 +104,15 @@ class DictionaryDefinitionActivity final : public Activity {
   void navigateDefinition(bool back);
   bool restoreCurrentDefinition(bool styled);
   void showMessage(StrId message);
+  int touchFollowUpBarHeight() const;
+  Rect followUpButtonRect() const;
+  void openFollowUpMenu();
 
   Definition content;
   const bool htmlDefinition;
   std::unique_ptr<LookupState> lookup;
+  std::vector<std::string> followUpOptions;
+  OptionPopup followUpPopup;
   StrId message = StrId::STR_DICT_NOT_FOUND;
   unsigned long messageTime = 0;
   bool messageVisible = false;

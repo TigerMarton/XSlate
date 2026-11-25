@@ -75,6 +75,10 @@ class CompanionEngine:
         self._full_cache: OrderedDict[str, ParsedBook] = OrderedDict()
         self._cache_max = int(os.environ.get("COMPANION_BOOK_CACHE", "3"))
         self._cache_lock = threading.Lock()
+        self._answer_cache: OrderedDict[tuple[Any, ...], dict[str, Any]] = OrderedDict()
+        self._answer_cache_max = 64
+        context_tokens = int(os.environ.get("COMPANION_CONTEXT_TOKENS", "4096"))
+        self.max_context_chars = max(4000, int((context_tokens - 750) * 3.2))
         self._embedding: set[str] = set()
         self.abs_download_dir = os.environ.get("ABS_DOWNLOAD_DIR", "/data/abs_cache")
         self.sync_lock = threading.Lock()
@@ -102,6 +106,8 @@ class CompanionEngine:
 
     def index_book(self, book: ParsedBook, path: pathlib.Path | None = None) -> None:
         """Register a book. With `path`, only a metadata stub is kept in RAM."""
+        with self._cache_lock:
+            self._answer_cache.clear()
         if path is None:
             self.resolver.register_book(book)
             self.retriever.index_book_vectors(book)
@@ -268,22 +274,44 @@ class CompanionEngine:
             anchor_text=identity.anchor_text,
         )
 
-        action_type = str(payload.get("action_type") or "who_is")
+        action_type = str(payload.get("action_type") or "who_is").strip().lower()
+        question = str(payload.get("question") or "").strip()
+
+        active_model = self.llm.resolve_active_model()
+        cache_key = (
+            book.canonical_book_id,
+            book.total_chars,
+            cutoff.cutoff_global_char,
+            action_type,
+            identity.selected_text,
+            question,
+            active_model,
+        )
+        with self._cache_lock:
+            cached = self._answer_cache.get(cache_key)
+            if cached is not None:
+                self._answer_cache.move_to_end(cache_key)
+                return 200, dict(cached)
+
         ret = self.retriever.retrieve(
             book=book,
             cutoff=cutoff,
             action_type=action_type,
             selected_text=identity.selected_text,
             anchor_text=identity.anchor_text,
+            question=question,
             top_k=5,
+            max_context_chars=self.max_context_chars,
         )
 
         try:
-            ans, model_used = self.llm.generate_companion_answer(
+            ans, follow_ups, model_used = self.llm.generate_companion_response(
                 action_type=action_type,
                 excerpts=ret.selected_chunks,
                 selected_text=identity.selected_text,
                 anchor_text=identity.anchor_text,
+                question=question,
+                earlier_excerpts=ret.earlier_chunks,
                 book_title=book.title,
                 book_author=book.author,
                 progress_label=cutoff.progress_label,
@@ -292,13 +320,21 @@ class CompanionEngine:
             print(f"[companion] LocalAI query failed: {exc!r}", file=sys.stderr, flush=True)
             return 502, {"error": "LocalAI model is currently unreachable or loading."}
 
-        return 200, {
+        resp_body: dict[str, Any] = {
             "ans": ans,
             "pos": cutoff.progress_label,
+            "follow_ups": follow_ups,
             "model": model_used,
             "match": match_method,
             "tier": cutoff.tier,
         }
+        if model_used != "none":
+            with self._cache_lock:
+                self._answer_cache[cache_key] = dict(resp_body)
+                while len(self._answer_cache) > self._answer_cache_max:
+                    self._answer_cache.popitem(last=False)
+
+        return 200, resp_body
 
 
 # Optional FastAPI app wrapper (used when running under uvicorn in Docker)

@@ -18,6 +18,7 @@
 #include "HapticFeedback.h"
 #include "ReaderUtils.h"
 #include "components/HeaderBackTapTarget.h"
+#include "components/UIScale.h"
 #include "components/UITheme.h"
 #include "util/DictHtmlPages.h"
 #include "util/HtmlToPlainText.h"
@@ -177,9 +178,48 @@ DictionaryDefinitionActivity::BodyArea DictionaryDefinitionActivity::bodyArea() 
   const int x = contentLeft + metrics.contentSidePadding;
   const int y = std::max(top, isInverted ? metrics.buttonHintsHeight : 0) + metrics.topPadding + metrics.headerHeight +
                 metrics.verticalSpacing;
-  const int bottomArea = std::max(bottom, metrics.buttonHintsHeight) + metrics.verticalSpacing;
+  const int bottomArea =
+      std::max(bottom, metrics.buttonHintsHeight) + metrics.verticalSpacing + touchFollowUpBarHeight();
   return {x, y, renderer.getScreenWidth() - contentLeft - contentRight - 2 * metrics.contentSidePadding,
           renderer.getScreenHeight() - y - bottomArea};
+}
+
+int DictionaryDefinitionActivity::touchFollowUpBarHeight() const {
+  if (!mappedInput.hasTouch() || followUpOptions.empty()) return 0;
+  const int lh = renderer.getLineHeight(uiScaleSpec().smallFontId);
+  const int btnH = std::max(34, lh + 12);
+  return btnH + 18;  // 8px top gap + button + 10px bottom clearance
+}
+
+void DictionaryDefinitionActivity::enableFollowUps(std::vector<std::string> options) {
+  followUpOptions = std::move(options);
+}
+
+Rect DictionaryDefinitionActivity::followUpButtonRect() const {
+  const BodyArea body = bodyArea();
+  const int fontId = uiScaleSpec().smallFontId;
+  const int lh = renderer.getLineHeight(fontId);
+  const int btnH = std::max(34, lh + 12);
+  const int labelW = renderer.getTextWidth(fontId, "Follow-up >") + 32;
+  const int maxW = std::max(120, body.width);
+  const int btnW = std::clamp(labelW, std::min(150, maxW), maxW);
+  const int btnX = body.x + (body.width - btnW) / 2;
+  const int btnY = body.y + body.height + 8;
+  return Rect{btnX, btnY, btnW, btnH};
+}
+
+void DictionaryDefinitionActivity::openFollowUpMenu() {
+  if (followUpOptions.empty()) return;
+  followUpPopup.show(
+      StrId::STR_AI_COMPANION, followUpOptions, 0,
+      [this](const int idx) {
+        MenuResult chosen;
+        chosen.action = idx;
+        setResult(std::move(chosen));
+        finish();
+      },
+      /*allowWrap=*/true);
+  requestUpdate();
 }
 
 // Styled path: lay the HTML definition out through the EPUB chapter parser
@@ -568,6 +608,9 @@ void DictionaryDefinitionActivity::startSelection(const int x, const int y) {
 }
 
 void DictionaryDefinitionActivity::loop() {
+  if (followUpPopup.handleInput(mappedInput, [this] { requestUpdate(); })) {
+    return;
+  }
   if (initialLayoutFailed) {
     if (millis() - messageTime >= MESSAGE_DURATION_MS) finish();
     return;
@@ -608,22 +651,36 @@ void DictionaryDefinitionActivity::loop() {
     startSelection();
     return;
   }
+  if (!lookup && !followUpOptions.empty() && mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+    openFollowUpMenu();
+    return;
+  }
 
   // Page navigation must keep polling input while the render task refreshes the display.
   auto currentPage = std::atomic_ref(content.currentPage);
-  // Same tap zones as the reader page turns: left third = previous page,
-  // the rest = next. Back is the usual left-edge swipe.
   int tx = 0;
   int ty = 0;
-  if (mappedInput.wasScreenTapped(tx, ty)) {
-    if (tx < renderer.getScreenWidth() / 3) {
-      if (currentPage > 0) {
-        haptic_feedback::touchAction();
-        currentPage--;
-        content.selection.valid = false;
-        requestUpdate();
-      }
-    } else if (currentPage + 1 < totalPages) {
+  if (mappedInput.hasTouch() && !followUpOptions.empty() && mappedInput.wasScreenTapped(tx, ty)) {
+    const Rect btn = followUpButtonRect();
+    if (tx >= btn.x - 16 && tx <= btn.x + btn.width + 16 && ty >= btn.y - 6) {
+      haptic_feedback::touchAction();
+      openFollowUpMenu();
+      return;
+    }
+  }
+
+  const auto touch = ReaderUtils::detectTouchPageTurn(renderer, mappedInput);
+  if (touch.prev) {
+    if (currentPage > 0) {
+      haptic_feedback::touchAction();
+      currentPage--;
+      content.selection.valid = false;
+      requestUpdate();
+    }
+    return;
+  }
+  if (touch.next) {
+    if (currentPage + 1 < totalPages) {
       haptic_feedback::touchAction();
       currentPage++;
       content.selection.valid = false;
@@ -725,9 +782,21 @@ void DictionaryDefinitionActivity::render(RenderLock&&) {
   scope.endScanAndPrewarm();
   drawBody(fontId, body.x, body.y, currentPage);
 
-  const auto labels = mappedInput.mapLabels(tr(STR_BACK), lookup ? tr(STR_LOOKUP) : "", (currentPage > 0 ? "<" : ""),
-                                            (currentPage + 1 < totalPages ? ">" : ""));
+  const auto labels =
+      mappedInput.mapLabels(tr(STR_BACK), !followUpOptions.empty() ? "More" : (lookup ? tr(STR_LOOKUP) : ""),
+                            (currentPage > 0 ? "<" : ""), (currentPage + 1 < totalPages ? ">" : ""));
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  if (mappedInput.hasTouch() && !followUpOptions.empty()) {
+    const Rect btn = followUpButtonRect();
+    const int radius = std::min(metrics.controlRadius, btn.height / 2);
+    renderer.fillRoundedRect(btn.x, btn.y, btn.width, btn.height, radius, Color::White);
+    renderer.drawRoundedRect(btn.x, btn.y, btn.width, btn.height, 1, radius, true);
+    UITheme::drawCenteredWrappedText(renderer, btn, uiScaleSpec().smallFontId, "Follow-up >", 1, true,
+                                     EpdFontFamily::REGULAR, UITheme::TextVerticalAlignment::CENTER);
+  }
+  if (followUpPopup.processRender(renderer, mappedInput)) {
+    return;
+  }
   if (messageVisible) {
     GUI.drawPopup(renderer, I18N.get(message));
     return;

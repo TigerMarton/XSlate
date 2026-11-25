@@ -87,6 +87,7 @@ void testQuerySerializationAndResponseParsing() {
   q.anchorText = "Syl zipped through the air beside him";
   q.selectedText = "Syl";
   q.actionType = "who_is";
+  q.question = "How did Syl find Kaladin?";
 
   const std::string body = companion::buildQueryJson(q);
   CHECK(body.find("\"abs_item_id\":\"li_8abc123def\"") != std::string::npos);
@@ -98,13 +99,22 @@ void testQuerySerializationAndResponseParsing() {
   CHECK(body.find("\"visible_offset\":1820") != std::string::npos);
   CHECK(body.find("\"selected_text\":\"Syl\"") != std::string::npos);
   CHECK(body.find("\"action_type\":\"who_is\"") != std::string::npos);
+  CHECK(body.find("\"question\":\"How did Syl find Kaladin?\"") != std::string::npos);
 
   companion::CompanionResponse resp;
   CHECK(companion::parseQueryResponse(
-      R"json({"ans":"Syl is a windspren who has begun following Kaladin.","pos":"Ch 4 (42%)"})json", resp));
+      R"json({"ans":"Syl is a windspren who has begun following Kaladin.","pos":"Ch 4 (42%)","follow_ups":[{"label":"How this fits the story","action_type":"chapter_story_fit","query":""},{"label":"Who is Kaladin?","action_type":"who_is","query":"Kaladin"},{"label":"Recent scenes & ties","action_type":"follow_up","query":"Recent scenes"},{"label":"Fourth ignored","action_type":"follow_up","query":"ignored"}]})json",
+      resp));
   CHECK(resp.ok);
   CHECK(resp.answer == "Syl is a windspren who has begun following Kaladin.");
   CHECK(resp.positionLabel == "Ch 4 (42%)");
+  CHECK(resp.followUps.size() == 3);
+  CHECK(resp.followUps[0].label == "How this fits the story");
+  CHECK(resp.followUps[0].actionType == "chapter_story_fit");
+  CHECK(resp.followUps[0].query.empty());
+  CHECK(resp.followUps[1].label == "Who is Kaladin?");
+  CHECK(resp.followUps[1].actionType == "who_is");
+  CHECK(resp.followUps[1].query == "Kaladin");
 
   companion::CompanionResponse errResp;
   CHECK(!companion::parseQueryResponse(R"({"error":"Book not yet indexed on Companion Bridge."})", errResp));

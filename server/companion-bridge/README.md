@@ -18,9 +18,21 @@ Self-contained backend service for XMarginalia's in-book AI Companion (`Who is t
 
 ## Quick Start (Docker / Caddy)
 
-1. Run `./scripts/generate-deploy-config.sh` or add the `ereader-companion` service to your `docker-compose.yml` alongside an OpenAI-compatible backend (e.g., LocalAI) and your read-only books mount (`ABS_BOOKS_MOUNT=/abs_books`).
-2. *(Optional)* If using **Caddy** as a reverse proxy (for TLS or alongside an SSO gateway like Authelia), see [`deploy/Caddyfile.snippet`](deploy/Caddyfile.snippet) to route `/api/ereader/*` via `X-API-Key` before interactive `forward_auth`.
-3. Create `/.crosspoint/companion.json` on your e-reader's SD card:
+1. Sync `server/companion-bridge/` to your Docker host (run from your local checkout, excluding caches, secrets, and `data/`):
+   ```bash
+   rsync -avz --progress \
+     --exclude '__pycache__/' --exclude '*.pyc' \
+     --exclude '.pytest_cache/' --exclude '.mypy_cache/' --exclude '.ruff_cache/' \
+     --exclude '.venv/' --exclude 'venv/' \
+     --exclude 'data/' --exclude '*.db' --exclude '*.sqlite*' \
+     --exclude '.env' --exclude '*.env' --exclude '.DS_Store' \
+     ./server/companion-bridge/ \
+     user@your-server:/srv/companion-bridge/
+   ```
+   On first setup, create `data/` owned by UID `10004` (`mkdir -p /srv/companion-bridge/data && sudo chown -R 10004:10004 /srv/companion-bridge/data`).
+2. Run `./scripts/generate-deploy-config.sh` (which also prints this `rsync` command with your exact host/paths) or add the `ereader-companion` service to your `docker-compose.yml` alongside an OpenAI-compatible backend (e.g., LocalAI) and your read-only books mount (`ABS_BOOKS_MOUNT=/abs_books`).
+3. *(Optional)* If using **Caddy** as a reverse proxy (for TLS or alongside an SSO gateway like Authelia), see [`deploy/Caddyfile.snippet`](deploy/Caddyfile.snippet) to route `/api/ereader/*` via `X-API-Key` before interactive `forward_auth`.
+4. Create `/.crosspoint/companion.json` on your e-reader's SD card:
    ```json
    {
      "host": "companion.example.com",

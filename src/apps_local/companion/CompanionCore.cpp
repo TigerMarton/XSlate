@@ -234,6 +234,54 @@ bool extractJsonBoolField(const std::string_view json, const std::string_view ke
   return false;
 }
 
+void extractFollowUps(const std::string_view json, std::vector<CompanionFollowUp>& out) {
+  out.clear();
+  size_t pos = 0;
+  if (!findJsonValuePos(json, "follow_ups", pos)) return;
+  if (pos >= json.size() || json[pos] != '[') return;
+  ++pos;
+  while (pos < json.size() && out.size() < 3) {
+    skipSpaces(json, pos);
+    if (pos >= json.size() || json[pos] == ']') break;
+    if (json[pos] == ',') {
+      ++pos;
+      continue;
+    }
+    if (json[pos] != '{') break;
+    const size_t objStart = pos;
+    int depth = 0;
+    bool valid = true;
+    while (pos < json.size()) {
+      if (json[pos] == '"') {
+        std::string dummy;
+        if (!parseJsonStringToken(json, pos, dummy)) {
+          valid = false;
+          break;
+        }
+        continue;
+      }
+      if (json[pos] == '{') ++depth;
+      if (json[pos] == '}') {
+        --depth;
+        if (depth == 0) {
+          ++pos;
+          break;
+        }
+      }
+      ++pos;
+    }
+    if (!valid || depth != 0) break;
+    const std::string_view objSlice = json.substr(objStart, pos - objStart);
+    CompanionFollowUp fu;
+    if (extractJsonStringField(objSlice, "label", fu.label) && !fu.label.empty()) {
+      extractJsonStringField(objSlice, "action_type", fu.actionType);
+      extractJsonStringField(objSlice, "query", fu.query);
+      if (fu.actionType.empty()) fu.actionType = "follow_up";
+      out.push_back(std::move(fu));
+    }
+  }
+}
+
 }  // namespace
 
 std::string normalizeBridgeHost(std::string_view rawHost) {
@@ -350,6 +398,9 @@ std::string buildQueryJson(const CompanionQuery& query) {
   appendKeyValueString(out, "anchor_text", query.anchorText, first);
   appendKeyValueString(out, "selected_text", query.selectedText, first);
   appendKeyValueString(out, "action_type", query.actionType, first);
+  if (!query.question.empty()) {
+    appendKeyValueString(out, "question", query.question, first);
+  }
 
   out.push_back('}');
   return out;
@@ -365,6 +416,7 @@ bool parseQueryResponse(const std::string_view json, CompanionResponse& out) {
   out = CompanionResponse{};
   if (extractJsonStringField(json, "ans", out.answer) && !out.answer.empty()) {
     extractJsonStringField(json, "pos", out.positionLabel);
+    extractFollowUps(json, out.followUps);
     out.ok = true;
     return true;
   }

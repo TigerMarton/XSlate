@@ -42,8 +42,13 @@ sys.path.insert(0, str(ROOT))
 from companion.alignment import BookQueryIdentity, BookResolver, CutoffResolver, filter_and_truncate_chunks  # noqa: E402
 from companion.app import CompanionEngine, create_stdlib_http_server  # noqa: E402
 from companion.epub_indexer import calculate_koreader_md5, parse_epub_file  # noqa: E402
-from companion.llm import enforce_eink_length, strip_thinking_and_markdown  # noqa: E402
-from companion.retriever import EntityMasker, SpoilerFreeRetriever  # noqa: E402
+from companion.llm import (  # noqa: E402
+    MAX_FOLLOWUP_LABEL_CHARS,
+    enforce_eink_length,
+    parse_answer_and_followups,
+    strip_thinking_and_markdown,
+)
+from companion.retriever import EntityMasker, SpoilerFreeRetriever, merge_adjacent_chunks  # noqa: E402
 
 
 def build_synthetic_epub(
@@ -443,6 +448,135 @@ class CompanionSpoilerAndAlignmentTest(unittest.TestCase):
         self.assertIn("\n\n", cleaned)
         self.assertLessEqual(len(cleaned), 480)
         self.assertTrue(cleaned.endswith("."))
+
+    def test_filler_stripping_and_followup_parsing(self) -> None:
+        masker = EntityMasker(focus_entity="Corwin", extra_entities=["Highkeep"])
+        raw = (
+            "<think>checking</think>"
+            "For the reader, based on the excerpts, it seems **ENTITY_1** is the oldest healer at **ENTITY_2**.\n\n"
+            "FOLLOW_UPS:\n"
+            "- What did ENTITY_1 write on the sealed parchment?\n"
+            "- What is ENTITY_1's main role at ENTITY_2 in this chapter?\n"
+        )
+        ans, fus = parse_answer_and_followups(raw, action_type="who_is", selected_text="Corwin", masker=masker)
+        self.assertTrue(ans.startswith("Corwin is the oldest healer at Highkeep."))
+        self.assertNotIn("For the reader", ans)
+        self.assertNotIn("based on the excerpts", ans.lower())
+        self.assertNotIn("ENTITY_", ans)
+        self.assertGreaterEqual(len(fus), 2)
+        self.assertIn("What did Corwin write on the sealed parchment?", [f["label"] for f in fus])
+        # Apostrophes must be preserved and trailing chapter filler trimmed when exceeding 54 chars
+        self.assertIn("What is Corwin's main role at Highkeep?", [f["label"] for f in fus])
+        for fu in fus:
+            self.assertLessEqual(len(fu["label"]), MAX_FOLLOWUP_LABEL_CHARS)
+            self.assertNotIn("ENTITY_", fu["label"])
+
+        # Long question > MAX_FOLLOWUP_LABEL_CHARS ellipsizes cleanly without appending fake '?' after articles
+        _a, fus_long = parse_answer_and_followups(
+            "Aldric guarded the gate.\nFOLLOW_UPS:\n- Why is the Highkeep watchtower an important post for the northern garrison?\n",
+            action_type="who_is",
+            selected_text="Aldric",
+        )
+        self.assertTrue(fus_long[0]["label"].endswith("..."))
+        self.assertFalse(fus_long[0]["label"].endswith("a?"))
+        self.assertIn("northern garrison?", fus_long[0]["query"])
+
+        # Chapter recap always includes deterministic story-fit follow-up
+        ans_rc, fus_rc = parse_answer_and_followups(
+            "Lyra examined the obsidian tablets while Aldric brought the ring.\nFOLLOW_UPS:\n- Who forged the ring?\n",
+            action_type="recap_chapter",
+        )
+        self.assertTrue(ans_rc.startswith("Lyra examined"))
+        self.assertEqual(fus_rc[0]["action_type"], "chapter_story_fit")
+        self.assertEqual(fus_rc[0]["label"], "How this fits the story")
+        self.assertEqual(fus_rc[1]["label"], "Who forged the ring?")
+
+    def test_overlap_merging_and_name_variant_and_story_fit_retrieval(self) -> None:
+        cutoff = CutoffResolver.resolve_cutoff(
+            book=self.book,
+            spine_index=1,
+            anchor_text="The lantern flickered twice as footsteps echoed down the spiral stair.",
+        )
+        eligible = filter_and_truncate_chunks(self.book, cutoff)
+        ch1_chunks = [c for c in eligible if c.spine_index == 0]
+        if len(ch1_chunks) > 1:
+            merged = merge_adjacent_chunks(ch1_chunks)
+            self.assertLessEqual(len(merged), len(ch1_chunks))
+
+        retriever = SpoilerFreeRetriever()
+        # Titled/variant lookup ("Healer Corwin") should still resolve "Corwin"
+        ret_ent = retriever.retrieve(self.book, cutoff, action_type="who_is", selected_text="Master Corwin")
+        self.assertIsNotNone(ret_ent.first_mention_chunk)
+        combined = " ".join(c.text for c in ret_ent.selected_chunks)
+        self.assertIn("oldest healer", combined)
+        self.assertNotIn("poisoned dagger", combined)
+
+        # chapter_story_fit pulls Chapter 1 earlier context + Chapter 2 anchor cleanly without spoilers
+        ret_fit = retriever.retrieve(self.book, cutoff, action_type="chapter_story_fit")
+        self.assertTrue(ret_fit.earlier_chunks)
+        earlier_text = " ".join(c.text for c in ret_fit.earlier_chunks)
+        ch_text = " ".join(c.text for c in ret_fit.selected_chunks)
+        self.assertIn("Highkeep", earlier_text)
+        self.assertNotIn("poisoned dagger", earlier_text + ch_text)
+        self.assertNotIn("Queen of the Ashes", earlier_text + ch_text)
+
+    def test_entity_masker_ignores_sentence_initial_common_words(self) -> None:
+        masker = EntityMasker()
+        masker.learn_from_texts([
+            "Meanwhile, Aldric waited. Perhaps things would settle down. Once more he spoke with Lyra.",
+            "Meanwhile, the wind blew. Perhaps Aldric saw Lyra near the wall. Once again it quieted.",
+        ])
+        masked = masker.mask_text("Meanwhile, Perhaps Aldric spoke with Lyra Once.")
+        self.assertIn("Meanwhile", masked)
+        self.assertIn("Perhaps", masked)
+        self.assertIn("Once", masked)
+        self.assertNotIn("Aldric", masked)
+
+    def test_follow_up_and_recap_chapter_end_to_end_http(self) -> None:
+        fake_localai = FakeLocalAIServer()
+        fake_localai.canned_reply = (
+            "Lyra cataloged the obsidian tablets while Aldric showed her the broken signet ring.\n"
+            "FOLLOW_UPS:\n"
+            "- Why is the ring broken?\n"
+        )
+        localai_url = fake_localai.start()
+        try:
+            engine = CompanionEngine(
+                api_key="k",
+                localai_base_url=localai_url,
+                embedding_provider="none",
+            )
+            engine.index_book(self.book)
+
+            status, resp = engine.handle_query(
+                {
+                    "abs_item_id": self.book.canonical_book_id,
+                    "spine_index": 1,
+                    "anchor_text": "The lantern flickered twice as footsteps echoed down the spiral stair.",
+                    "action_type": "recap_chapter",
+                }
+            )
+            self.assertEqual(status, 200)
+            self.assertIn("follow_ups", resp)
+            self.assertEqual(resp["follow_ups"][0]["action_type"], "chapter_story_fit")
+            self.assertEqual(resp["follow_ups"][1]["query"], "Why is the ring broken?")
+
+            # Follow-up chapter_story_fit query executes with compact request payload
+            status2, resp2 = engine.handle_query(
+                {
+                    "abs_item_id": self.book.canonical_book_id,
+                    "spine_index": 1,
+                    "anchor_text": "The lantern flickered twice as footsteps echoed down the spiral stair.",
+                    "action_type": "chapter_story_fit",
+                }
+            )
+            self.assertEqual(status2, 200)
+            sent_prompt = fake_localai.last_request_payload["messages"][1]["content"]
+            self.assertIn("[EARLIER STORY", sent_prompt)
+            self.assertNotIn("poisoned dagger", sent_prompt)
+            self.assertNotIn("Reader Position", sent_prompt)
+        finally:
+            fake_localai.stop()
 
 
 if __name__ == "__main__":
