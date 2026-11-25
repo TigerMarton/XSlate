@@ -30,8 +30,9 @@ namespace engine {
 
 namespace {
 
-// 0 ("no clock" to decide() and to adoptServerTime()) when the clock predates
-// this firmware's build, so a never-set RTC never computes a stale schedule.
+// 0, "no clock" to decide() and to adoptServerTime(), for a clock earlier than
+// this firmware's build: a never-set RTC can read a plausible date months back,
+// and a schedule worked out from it is wrong in the expensive direction.
 int64_t nowEpoch() {
   const int64_t now = static_cast<int64_t>(std::time(nullptr));
   return clockfloor::trusted(now) ? now : 0;

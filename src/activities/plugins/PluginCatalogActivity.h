@@ -36,10 +36,9 @@ std::vector<PluginRef> discoverPlugins();
 // See docs/sd-plugins.md for the device.json schema.
 class PluginCatalogActivity final : public CatalogActivity {
  public:
-  // showOpds adds the OPDS row; rootMode returns Home instead of popping to Settings.
+  // rootMode returns Home instead of popping to Settings.
   // Out-of-line construction/destruction needs the complete SecureHttpClient type.
-  explicit PluginCatalogActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, bool showOpds = false,
-                                 bool rootMode = false);
+  explicit PluginCatalogActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, bool rootMode = false);
   ~PluginCatalogActivity() override;
 
   void onEnter() override;
@@ -89,6 +88,7 @@ class PluginCatalogActivity final : public CatalogActivity {
       ListSpec search;            // optional per-list search override
       ListSpec drill;             // optional JSON directory drill-down (e.g. Author -> books)
       std::string noticeTitle, noticeMessage, noticeConfirm, noticeCancel;
+      std::string noticeId;  // nonempty only for valid notice.id with notice.once=true
       bool hasNotice() const { return !noticeMessage.empty(); }
       bool hasDrill() const { return !drill.url.empty(); }
     };
@@ -160,7 +160,6 @@ class PluginCatalogActivity final : public CatalogActivity {
   bool showPluginHubInstallRow = false;
   bool ignoreHubInstallerBackRelease = false;
   OptionPopup pluginHubPopup;
-  bool showOpds = false;
   bool rootMode = false;
   std::string pickerReturnName;  // plugin identity to reselect after leaving a catalog
   std::vector<Item> items;
@@ -259,6 +258,7 @@ class PluginCatalogActivity final : public CatalogActivity {
   // Read installed versions once per page, outside the render path.
   void computeInstallStatus();
   bool parseXmlList();
+  bool parseUpdateFirstBrowseResponse(size_t pageOffset);
   bool parseBrowseResponse();
   void activateItem(int itemIndex);  // XML list: navigate into a folder, else show details/download
   bool loadItemDetails(int itemIndex, ItemDetails& details);

@@ -586,7 +586,11 @@ void CrossPointWebServer::begin() {
 
   // Setup routes
   LOG_DBG("WEB", "Setting up routes (%s)...",
-          isFull() ? "full" : (isDev() ? "developer mode only" : "wallpapers/notes only"));
+          isFull() ? "full" : (isDev() ? "developer mode only" : (isNotes() ? "notes only" : "wallpapers only")));
+  // The reader's whole surface is one table-driven handler (RouteHandler
+  // above). The other surfaces register their few routes below; none of them
+  // overlaps a path in that table except /api/status, which the table carries
+  // on the Full surface.
   if (isFull()) {
     server->addHandler(new RouteHandler(*this));  // Deleted with the WebServer (stop() resets it)
   }
@@ -618,11 +622,10 @@ void CrossPointWebServer::begin() {
   // room to scan. "Always present" was true when there were two surfaces; a
   // third one that quietly inherited a flashing API would be the worst kind of
   // default. /api/status carries no secrets and is how a script finds a device
-  // before it has a token, so it rides along with them.
+  // before it has a token, so it rides along with them (RouteHandler already
+  // answers it on the Full surface).
   if (isFull() || isDev()) {
-    if (!isFull()) {
-      server->on("/api/status", HTTP_GET, [this] { handleStatus(); });
-    }
+    if (!isFull()) server->on("/api/status", HTTP_GET, [this] { handleStatus(); });
     server->on("/api/dev/pair", HTTP_POST, [this] { handleDevPair(); });
     server->on("/api/dev/flash", HTTP_POST, [this] { handleDevFlash(); });
     // HTTP_PUT, and that is load-bearing rather than taste. This core's
@@ -654,8 +657,8 @@ void CrossPointWebServer::begin() {
   // paired request looks unpaired. If-None-Match is collected so static pages
   // and plugin files can answer conditional GETs with 304, and Host for the
   // captive-portal check.
-  const char* collectedHeaders[] = {"Depth",   "Destination",   "Overwrite",   "If",  "Lock-Token",
-                                    "Timeout", "If-None-Match", "X-Dev-Token", "Host"};
+  const char* collectedHeaders[] = {"Depth",   "Destination",   "Overwrite", "If",         "Lock-Token",
+                                    "Timeout", "If-None-Match", "Host",      "X-Dev-Token"};
   server->collectHeaders(collectedHeaders, 9);
   if (isFull()) {
     server->addHandler(new WebDAVHandler());  // deleted by WebServer when the server is stopped
@@ -868,6 +871,10 @@ void CrossPointWebServer::answerDiscovery() const {
   buffer[len] = '\0';
   if (strcmp(buffer, "hello") != 0) return;
   const char* hostname = WiFi.getHostname();
+  // A discovery handshake, not a label. Two things match this leading token to
+  // recognise the device: upstream's crosspoint_reader Calibre plugin, and the
+  // fork's OWN scripts_local/wifi-flash.sh. Renaming it would break wireless
+  // flashing, which is the surprising half.
   char message[96];
   const int messageLen = snprintf(message, sizeof(message), "crosspoint (on %s);%u",
                                   hostname && hostname[0] ? hostname : "crosspoint", static_cast<unsigned>(wsPort));
@@ -2027,6 +2034,7 @@ void CrossPointWebServer::handleGetOpdsServers() const {
   char output[512];
   constexpr size_t outputSize = sizeof(output);
   JsonDocument doc;
+  bool seenFirst = false;  // an oversize entry is skipped, so the index cannot place the commas
 
   for (size_t i = 0; i < servers.size(); i++) {
     doc.clear();
@@ -2047,7 +2055,8 @@ void CrossPointWebServer::handleGetOpdsServers() const {
     const size_t written = serializeJson(doc, output, outputSize);
     if (written >= outputSize) continue;
 
-    if (i > 0) server->sendContent(",");
+    if (seenFirst) server->sendContent(",");
+    seenFirst = true;
     server->sendContent(output);
     yield();                          // Yield to allow WiFi and other tasks to process during a slow send
     resetTaskWatchdogIfSubscribed();  // Reset watchdog: each sendContent() is a blocking network write
@@ -2793,8 +2802,8 @@ void CrossPointWebServer::handleFetch() {
     server->send(400, "application/json", "{\"error\":\"unsupported method\"}");
     return;
   }
-  // The body stays in DRAM, and goes out as one TLS record, while the session
-  // needs its heap: keep it small, and check it before copying.
+  // The body stays in DRAM while the session needs its heap: keep it small, and
+  // check it before copying.
   static constexpr size_t FETCH_MAX_REQUEST_BODY = 4 * 1024;
   const JsonVariantConst bodyField = req["body"];
   if (!bodyField.isNull() && !bodyField.is<const char*>()) {

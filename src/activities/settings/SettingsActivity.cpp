@@ -52,13 +52,12 @@ SettingsSection sectionFor(const SettingInfo& setting);
 
 bool showOnDevice(const SettingInfo& setting) {
   if (sectionFor(setting) == SettingsSection::End || home_button::isSetting(setting.valuePtr)) return false;
-  if (setting.valuePtr == &CrossPointSettings::fadingFix && !CrossPointSettings::fadingFixSupported()) {
-    return false;
-  }
+  if (setting.valuePtr == &CrossPointSettings::fadingFix && !CrossPointSettings::fadingFixSupported()) return false;
   // Merged into the Text Settings screen.
   if (setting.category == StrId::STR_CAT_READER && setting.inTextSettings) return false;
   if (setting.valuePtr == &CrossPointSettings::pwrBtnFootnoteBack &&
-      SETTINGS.shortPwrBtn != CrossPointSettings::SHORT_PWRBTN::FOOTNOTES) {
+      SETTINGS.shortPwrBtn != CrossPointSettings::SHORT_PWRBTN::FOOTNOTES &&
+      !(CrossPointSettings::hasPowerDoubleClick() && SETTINGS.doublePwrBtn == CrossPointSettings::FOOTNOTES)) {
     return false;
   }
   return true;
@@ -81,17 +80,47 @@ SettingsSection sectionFor(const SettingInfo& setting) {
   return SettingsSection::End;
 }
 
-// CrossPlay's own General rows. Both are DEVICE-wide: what the device reports,
-// and whether it accepts firmware over Wi-Fi. An app's own option never belongs
-// here -- triviaShowUsCentric was in this list until card #311 and is now
-// category-less, so it never reaches a section at all.
-bool isForkGeneralSetting(const SettingInfo& setting) {
-  return setting.valuePtr == &CrossPointSettings::deviceReport || setting.valuePtr == &CrossPointSettings::devMode ||
-         setting.valuePtr == &CrossPointSettings::trackReadingStats;
+// The shared long-press setting deliberately appears in both button groups.
+bool belongsToControlsGroup(const SettingInfo& setting, ControlsGroup group) {
+  const auto field = setting.valuePtr;
+  const bool power =
+      setting.key && (std::strcmp(setting.key, "shortPwrBtn") == 0 || std::strcmp(setting.key, "doublePwrBtn") == 0);
+  const bool menu = setting.key && std::strcmp(setting.key, "longPressMenuFunction") == 0;
+  const bool shared = field == &CrossPointSettings::longPressButtonBehavior;
+  switch (group) {
+    case ControlsGroup::Power:
+      return power || field == &CrossPointSettings::pwrBtnFootnoteBack;
+    case ControlsGroup::Front:
+      return shared || menu || field == &CrossPointSettings::frontButtonFollowOrientation ||
+             field == &CrossPointSettings::backShortToFileBrowser;
+    case ControlsGroup::Side:
+      return shared || field == &CrossPointSettings::sideButtonLayout ||
+             field == &CrossPointSettings::sideButtonFollowOrientation ||
+             field == &CrossPointSettings::sideButtonLongPress ||
+             field == &CrossPointSettings::sideButtonComboAction;
+    case ControlsGroup::Touch:
+      return field == &CrossPointSettings::touchReaderControls || field == &CrossPointSettings::pageTurnGesture ||
+             field == &CrossPointSettings::previousPageGesture || field == &CrossPointSettings::showReaderMenu ||
+             field == &CrossPointSettings::edgeGesturesEnabled || field == &CrossPointSettings::edgeLeftAction ||
+             field == &CrossPointSettings::edgeRightAction;
+    case ControlsGroup::Root:
+      return !belongsToControlsGroup(setting, ControlsGroup::Power) &&
+             !belongsToControlsGroup(setting, ControlsGroup::Front) &&
+             !belongsToControlsGroup(setting, ControlsGroup::Side) &&
+             !belongsToControlsGroup(setting, ControlsGroup::Touch);
+  }
+  return false;
 }
 
 // Device-only action rows added per section, beyond the shared list.
 constexpr size_t EXTRA_ROWS_PER_SECTION = 6;
+
+// CrossPlay's own General rows. Both are DEVICE-wide: what the device reports,
+// whether it tracks reading stats, and whether it accepts firmware over Wi-Fi.
+bool isForkGeneralRow(const SettingInfo& setting) {
+  return setting.valuePtr == &CrossPointSettings::deviceReport || setting.valuePtr == &CrossPointSettings::devMode ||
+         setting.valuePtr == &CrossPointSettings::trackReadingStats;
+}
 }  // namespace
 
 void SettingsActivity::rebuildSettings() {
@@ -99,85 +128,18 @@ void SettingsActivity::rebuildSettings() {
   // reader activity ran — otherwise the font-family picker shows stale list.
   sdFontSystem.refreshIfDirty();
 
-  // Rescan /dictionaries on every rebuild: cheap (one directory listing) and
-  // picks up dictionaries copied to the SD card since the last visit.
+  // Rescan /dictionaries on every rebuild to pick up dictionaries copied to the
+  // SD card since the last visit. Only the Reader section shows the row.
   std::vector<DictionaryEntry> dictionaries;
-  DictionaryRegistry::discover(dictionaries);
+  if (section == SettingsSection::Reader) DictionaryRegistry::discover(dictionaries);
 
   auto all = getSettingsList(&sdFontSystem.registry(), &dictionaries);
 
-  if (section == SettingsSection::Controls) {
-    settings.clear();
-    if (activeSubmenu == SettingAction::None) {
-      settings.push_back(SettingInfo::Submenu(StrId::STR_POWER_BUTTON, SettingAction::ControlsPowerButton));
-      settings.push_back(SettingInfo::Submenu(StrId::STR_SIDE_BUTTONS, SettingAction::ControlsSideButtons));
-      if (BoardConfig::hasTouch()) {
-        settings.push_back(SettingInfo::Submenu(StrId::STR_TOUCH_AND_GESTURES, SettingAction::ControlsGestures));
-      }
-      if (gpio.hasFrontButtons()) {
-        settings.push_back(SettingInfo::Submenu(StrId::STR_FRONT_BUTTONS, SettingAction::ControlsFrontButtons));
-      }
-      if (BoardConfig::hasHomeKey()) {
-        settings.push_back(SettingInfo::Action(StrId::STR_HOME_BUTTON, SettingAction::HomeButton));
-      }
-      for (auto& s : all) {
-        if (sectionFor(s) != section || !showOnDevice(s)) continue;
-        if (s.valuePtr == &CrossPointSettings::slideSwitchAction
-#if FREEINK_CAP_HAPTIC
-            || s.valuePtr == &CrossPointSettings::vibration || s.valuePtr == &CrossPointSettings::hapticIntensity
-#endif
-        ) {
-          settings.push_back(std::move(s));
-        }
-      }
-    } else if (activeSubmenu == SettingAction::ControlsPowerButton) {
-      for (auto& s : all) {
-        if (sectionFor(s) != section || !showOnDevice(s)) continue;
-        if (s.nameId == StrId::STR_SHORT_PWR_BTN || s.valuePtr == &CrossPointSettings::pwrBtnFootnoteBack ||
-            s.valuePtr == &CrossPointSettings::doubleClickPwrLight) {
-          settings.push_back(std::move(s));
-        }
-      }
-    } else if (activeSubmenu == SettingAction::ControlsSideButtons) {
-      for (auto& s : all) {
-        if (sectionFor(s) != section || !showOnDevice(s)) continue;
-        if (s.valuePtr == &CrossPointSettings::sideButtonLayout ||
-            s.valuePtr == &CrossPointSettings::sideButtonLongPress ||
-            s.valuePtr == &CrossPointSettings::sideButtonComboAction ||
-            s.valuePtr == &CrossPointSettings::tiltPageTurn) {
-          settings.push_back(std::move(s));
-        }
-      }
-    } else if (activeSubmenu == SettingAction::ControlsGestures) {
-      for (auto& s : all) {
-        if (sectionFor(s) != section || !showOnDevice(s)) continue;
-        if (s.valuePtr == &CrossPointSettings::touchReaderControls ||
-            s.valuePtr == &CrossPointSettings::pageTurnGesture ||
-            s.valuePtr == &CrossPointSettings::previousPageGesture ||
-            s.valuePtr == &CrossPointSettings::showReaderMenu ||
-            s.valuePtr == &CrossPointSettings::edgeGesturesEnabled ||
-            s.valuePtr == &CrossPointSettings::edgeLeftAction || s.valuePtr == &CrossPointSettings::edgeRightAction) {
-          settings.push_back(std::move(s));
-        }
-      }
-    } else if (activeSubmenu == SettingAction::ControlsFrontButtons) {
-      settings.push_back(SettingInfo::Action(StrId::STR_REMAP_FRONT_BUTTONS, SettingAction::RemapFrontButtons));
-      for (auto& s : all) {
-        if (sectionFor(s) != section || !showOnDevice(s)) continue;
-        if (s.valuePtr == &CrossPointSettings::frontButtonFollowOrientation ||
-            s.valuePtr == &CrossPointSettings::backShortToFileBrowser ||
-            s.valuePtr == &CrossPointSettings::longPressButtonBehavior || s.nameId == StrId::STR_LONG_PRESS_MENU) {
-          settings.push_back(std::move(s));
-        }
-      }
-    }
-    rebuildRowItems();
-    return;
-  }
-
-  const size_t count = std::count_if(all.begin(), all.end(), [this](const SettingInfo& setting) {
-    return sectionFor(setting) == section && showOnDevice(setting);
-  });
+  const auto include = [this](const SettingInfo& setting) {
+    return sectionFor(setting) == section && showOnDevice(setting) &&
+           (section != SettingsSection::Controls || belongsToControlsGroup(setting, controlsGroup));
+  };
+  const size_t count = std::count_if(all.begin(), all.end(), include);
   settings.clear();
   settings.reserve(count + EXTRA_ROWS_PER_SECTION);
 
@@ -190,18 +152,49 @@ void SettingsActivity::rebuildSettings() {
   addAction(SettingsSection::General, StrId::STR_KEYBOARD_LAYOUTS, SettingAction::KeyboardLayouts);
   addAction(SettingsSection::Reader, StrId::STR_TEXT_SETTINGS, SettingAction::TextSettings);
   addAction(SettingsSection::Reader, StrId::STR_MANAGE_FONTS, SettingAction::DownloadFonts);
-  if (BoardConfig::hasHomeKey()) {
-    addAction(SettingsSection::Controls, StrId::STR_HOME_BUTTON, SettingAction::HomeButton);
+  if (section == SettingsSection::Controls) {
+    if (controlsGroup == ControlsGroup::Root) {
+      if (BoardConfig::hasHomeKey()) {
+        addAction(section, StrId::STR_HOME_BUTTON, SettingAction::HomeButton);
+      }
+      const auto addGroup = [&](ControlsGroup group, StrId title, SettingAction action) {
+        if (std::any_of(all.begin(), all.end(),
+                        [&](const SettingInfo& setting) {
+                          return sectionFor(setting) == section && showOnDevice(setting) &&
+                                 belongsToControlsGroup(setting, group);
+                        }) ||
+            (group == ControlsGroup::Front && !BoardConfig::hasTouch())) {
+          addAction(section, title, action);
+        }
+      };
+      addGroup(ControlsGroup::Power, StrId::STR_POWER_BUTTON, SettingAction::ControlsPower);
+      if (!BoardConfig::hasTouch()) {
+        addGroup(ControlsGroup::Front, StrId::STR_FRONT_BUTTONS, SettingAction::ControlsFront);
+      }
+      addGroup(ControlsGroup::Side, StrId::STR_SIDE_BUTTONS, SettingAction::ControlsSide);
+      addGroup(ControlsGroup::Touch, StrId::STR_TAPS_AND_GESTURES, SettingAction::ControlsTouch);
+    } else if (controlsGroup == ControlsGroup::Front && !BoardConfig::hasTouch()) {
+      addAction(section, StrId::STR_REMAP_FRONT_BUTTONS, SettingAction::RemapFrontButtons);
+    }
   }
-  if (!BoardConfig::hasTouch()) {
-    addAction(SettingsSection::Controls, StrId::STR_REMAP_FRONT_BUTTONS, SettingAction::RemapFrontButtons);
+  for (auto& setting : all) {
+    if (!include(setting)) continue;
+    // Held back rather than pushed here: the action rows below are appended
+    // after this loop and would otherwise sit underneath them.
+    if (isForkGeneralRow(setting)) continue;
+    if (section == SettingsSection::Controls && setting.valuePtr == &CrossPointSettings::longPressButtonBehavior) {
+      setting.nameId = StrId::STR_PAGE_TURN_LONG_PRESS;
+    }
+    settings.push_back(std::move(setting));
   }
 
-  for (auto& setting : all) {
-    if (sectionFor(setting) != section || !showOnDevice(setting)) continue;
-    // Held back so they land after the action rows appended below.
-    if (isForkGeneralSetting(setting)) continue;
-    settings.push_back(std::move(setting));
+  if (section == SettingsSection::Controls && controlsGroup == ControlsGroup::Front) {
+    for (const char* key : {"longPressButtonBehavior", "longPressMenuFunction"}) {
+      const auto row = std::find_if(settings.begin(), settings.end(), [key](const SettingInfo& setting) {
+        return setting.key && std::strcmp(setting.key, key) == 0;
+      });
+      if (row != settings.end()) std::rotate(row, row + 1, settings.end());
+    }
   }
 
   // Clock configuration only exists where the RTC probe found hardware.
@@ -234,16 +227,15 @@ void SettingsActivity::rebuildSettings() {
   // for a CrossPoint setting never scrolls past one of ours to reach it.
   // host-tests/settingsorder/ holds the line. See LOCAL_SCOPE.md.
   for (auto& setting : all) {
-    if (sectionFor(setting) == section && showOnDevice(setting) && isForkGeneralSetting(setting)) {
-      settings.push_back(std::move(setting));
-    }
+    if (!include(setting) || !isForkGeneralRow(setting)) continue;
+    settings.push_back(std::move(setting));
   }
   rebuildRowItems();
 }
 
 SettingsActivity::SettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
-                                   const SettingsSection section)
-    : UiListActivity("Settings", renderer, mappedInput), section(section) {}
+                                   const SettingsSection section, const ControlsGroup controlsGroup)
+    : UiListActivity("Settings", renderer, mappedInput), section(section), controlsGroup(controlsGroup) {}
 
 void SettingsActivity::onEnter() {
   UiListActivity::onEnter();
@@ -273,10 +265,18 @@ void SettingsActivity::rebuildRowItems() {
 }
 
 const char* SettingsActivity::headerTitle() const {
-  if (activeSubmenu == SettingAction::ControlsPowerButton) return tr(STR_POWER_BUTTON);
-  if (activeSubmenu == SettingAction::ControlsSideButtons) return tr(STR_SIDE_BUTTONS);
-  if (activeSubmenu == SettingAction::ControlsGestures) return tr(STR_TOUCH_AND_GESTURES);
-  if (activeSubmenu == SettingAction::ControlsFrontButtons) return tr(STR_FRONT_BUTTONS);
+  switch (controlsGroup) {
+    case ControlsGroup::Power:
+      return tr(STR_POWER_BUTTON);
+    case ControlsGroup::Front:
+      return tr(STR_FRONT_BUTTONS);
+    case ControlsGroup::Side:
+      return tr(STR_SIDE_BUTTONS);
+    case ControlsGroup::Touch:
+      return tr(STR_TAPS_AND_GESTURES);
+    case ControlsGroup::Root:
+      break;
+  }
   return I18N.get(SETTINGS_SECTION_TITLES[static_cast<size_t>(section)]);
 }
 
@@ -419,6 +419,36 @@ void SettingsActivity::toggleSelectedSetting() {
     auto resultHandler = [this](const ActivityResult&) { SETTINGS.saveToFile(); };
 
     switch (setting.action) {
+      case SettingAction::ControlsPower:
+      case SettingAction::ControlsFront:
+      case SettingAction::ControlsSide:
+      case SettingAction::ControlsTouch: {
+        ControlsGroup group = ControlsGroup::Root;
+        switch (setting.action) {
+          case SettingAction::ControlsPower:
+            group = ControlsGroup::Power;
+            break;
+          case SettingAction::ControlsFront:
+            group = ControlsGroup::Front;
+            break;
+          case SettingAction::ControlsSide:
+            group = ControlsGroup::Side;
+            break;
+          case SettingAction::ControlsTouch:
+            group = ControlsGroup::Touch;
+            break;
+          default:
+            break;  // Only the four group actions reach this branch.
+        }
+        // The activity stack owns the child until Back returns to this menu.
+        auto activity = makeUniqueNoThrow<SettingsActivity>(renderer, mappedInput, SettingsSection::Controls, group);
+        if (!activity) {
+          LOG_ERR("SET", "OOM: Controls settings (%u bytes)", static_cast<unsigned>(sizeof(SettingsActivity)));
+          return;
+        }
+        startActivityForResult(std::move(activity), [this](const ActivityResult&) { requestUpdate(); });
+        return;
+      }
       case SettingAction::HomeButton: {
         // Activities must outlive this call and are owned by the activity stack.
         auto activity = makeUniqueNoThrow<HomeButtonSettingsActivity>(renderer, mappedInput);
@@ -612,7 +642,6 @@ void SettingsActivity::openSleepTimeoutPicker() {
 }
 
 std::string SettingsActivity::settingValueText(const SettingInfo& setting) {
-  if (setting.type == SettingType::SUBMENU) return ">";
   if (setting.action == SettingAction::HomeButton) return tr(STR_CONFIGURE);
   if (setting.action == SettingAction::Plugins) return SETTINGS.pluginsEnabled ? tr(STR_ENABLED) : tr(STR_DISABLED);
   if (setting.type == SettingType::ENUM && setting.valuePtr != nullptr) {

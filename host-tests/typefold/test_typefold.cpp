@@ -505,8 +505,8 @@ int main() {
     const SystemCut kSystem[] = {
         {"ubuntu_10_regular", &ubuntu_10_regular},      // UI_10: list subtitles, OPDS authors
         {"ubuntu_12_regular", &ubuntu_12_regular},      // UI_12: list titles, OPDS titles, SSIDs
-        {"ubuntu_8_regular", &ubuntu_8_regular},        // SMALL
-        {"notosans_16_regular", &notosans_16_regular},  // the built-in reader body face
+        {"ubuntu_8_regular", &ubuntu_8_regular},        // SMALL (upstream #4026)
+        {"notosans_16_regular", &notosans_16_regular},  // a reader body face
     };
 
     // The common set: what a feed, an SSID or a book title actually carries, and

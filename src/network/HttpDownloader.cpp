@@ -34,10 +34,27 @@ bool g_lastRedirected = false;
 
 // ---- the one door every request in this file goes through -----------------
 //
+// fork-local seam. runGetSecure, fetchUrl(FetchOptions), postForm and
+// postToFile each build a request of their own, and what CrossPlay adds to a
+// request (the radio check, the device report, a cancel that works before the
+// first byte) used to live only in runGetSecure, so upstream's later paths
+// walked straight past it. It lives in these helpers instead, and
+// host-tests/httpdoor fails any function here that opens a client or calls
+// fetchResumable without passing openRequest() first.
+
 // Starts a request; false, logged, when none may be made.
-// No radio, no request: entering the TLS stack with WiFi down panics on a
-// null FreeRTOS mutex handle. Also leaves ESP-NOW sessions uninterrupted.
+//
+// No radio, no request. Entering the TLS stack with WiFi never started does
+// not fail, it PANICS: the socket layer takes a mutex that has not been
+// created and FreeRTOS asserts on the null handle (xQueueSemaphoreTake,
+// queue.c:1709). Trivia's pack download shipped that way and crashed the
+// device on the button. A caller that forgets the radio deserves an error it
+// can show, not a reboot. Also correct while a match owns the radio: ESP-NOW
+// leaves status disconnected, so a fetch mid-game is refused rather than
+// fighting for it.
 bool openRequest(const char* method, const std::string& url) {
+  // Cleared per request: a transport failure returns before it is set, and a
+  // stale 200 from the previous fetch would read as success.
   g_lastStatus = 0;
   g_lastRedirected = false;
   if (WiFi.status() == WL_CONNECTED) return true;
@@ -60,8 +77,9 @@ void applyCommonClientSetup(freeink::SecureHttpClient& http, const std::string& 
   for (int i = 0; i < reportHeaders; ++i) http.addHeader(report[i].name, report[i].value);
 }
 
-// Ends a request: records status for lastStatus(), redirect origin, and
-// device report delivery when answered by the starting origin.
+// Ends a request: the status lastStatus() reads (-1 or 0 for no answer), and
+// the device report counts as delivered only when the answer came from the
+// origin the request started at.
 void closeRequest(const std::string& url, const int status, const bool sameOrigin) {
   g_lastStatus = status < 0 ? 0 : status;
   g_lastRedirected = !sameOrigin;
@@ -73,6 +91,14 @@ void closeRequest(const std::string& url, const int status, const bool sameOrigi
 // redrawing instead of waiting.
 constexpr unsigned long ABORT_PUMP_INTERVAL_MS = 50;
 
+// The abort callback for any request a caller can cancel. Cancel used to be
+// dead until the first body byte. SecureHttpClient polls the abort callback
+// while it waits for the status line and headers, and the caller pumps input
+// from its progress callback, so running progress from the poll makes the
+// button live during connect and during any server-side work before the
+// response starts (a catalog that converts a book on demand, which is
+// seconds). Report body progress through progressed() so the poll repeats
+// the latest numbers rather than zero.
 class AbortPoll {
  public:
   AbortPoll(HttpDownloader::ProgressCallback progress, const bool* cancelFlag)

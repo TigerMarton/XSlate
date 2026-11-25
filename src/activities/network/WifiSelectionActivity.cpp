@@ -29,8 +29,10 @@ constexpr fui::ActionId ACTION_ROW = 1;
 constexpr fui::ActionId ACTION_SCAN = 2;
 constexpr fui::ActionId ACTION_PROMPT = 3;
 
-// System time follows the RTC, so a wall clock earlier than the day this
-// firmware was built can only be a reset or never-set RTC, never a real date.
+// CrossPlay: system time follows the RTC, so a wall clock earlier than the day
+// this firmware was built can only be a reset or never-set RTC, never a real
+// date. The day, not the year: a Sticky's RTC read 2026-02-06 on 2026-11-17,
+// which the year alone let through on every join. apps_local/ClockFloor.h.
 bool clockPredatesBuild() { return !clockfloor::trusted(static_cast<int64_t>(time(nullptr))); }
 }  // namespace
 
@@ -518,12 +520,12 @@ void WifiSelectionActivity::attemptConnection() {
   WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
   WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
 
-  // Set hostname so routers show "XMarginalia-AABBCCDDEEFF" instead of "esp32-XXXXXXXXXXXX"
+  // Set hostname so routers show "CrossPlay-AABBCCDDEEFF" instead of "esp32-XXXXXXXXXXXX"
   uint8_t mac[6] = {};
   const esp_err_t macResult = esp_read_mac(mac, ESP_MAC_WIFI_STA);
   if (macResult == ESP_OK) {
-    char hostname[sizeof("XMarginalia-") + 12];
-    snprintf(hostname, sizeof(hostname), "XMarginalia-%02X%02X%02X%02X%02X%02X", mac[0], mac[1], mac[2], mac[3], mac[4],
+    char hostname[sizeof("CrossPlay-") + 12];
+    snprintf(hostname, sizeof(hostname), "CrossPlay-%02X%02X%02X%02X%02X%02X", mac[0], mac[1], mac[2], mac[3], mac[4],
              mac[5]);
     WiFi.setHostname(hostname);
   } else {
@@ -551,8 +553,6 @@ void WifiSelectionActivity::checkConnectionStatus() {
     snprintf(ipStr, sizeof(ipStr), "%d.%d.%d.%d", ip[0], ip[1], ip[2], ip[3]);
     connectedIP = ipStr;
     autoConnecting = false;
-    WiFi.setSleep(false);
-    LOG_INF("WIFI", "Connected: IP %s, channel %d, RSSI %d dBm", ipStr, WiFi.channel(), WiFi.RSSI());
 
 #if defined(ENABLE_SERIAL_LOG) && LOG_LEVEL >= 2
     uint8_t connectedBssid[6] = {};
@@ -916,6 +916,7 @@ void WifiSelectionActivity::render(RenderLock&&) {
   // fork-local seam: the sub-band below the header spans the panel, as every
   // other screen's does; clipped to the bezel's safe area its rule stopped 3px
   // short of both edges.
+  //
   // Why the remembered network failed, on the screen the user is actually
   // handed. Auto-connect returns to the list rather than to CONNECTION_FAILED,
   // so this line is the only place the reason is ever visible -- the log line

@@ -43,6 +43,7 @@
 namespace fui = freeink::ui;
 
 namespace {
+constexpr unsigned long GO_HOME_MS = 1000;
 // ACTION_PAGE values: which pagination link a tab follows.
 constexpr int16_t PAGE_FIRST = 0;
 constexpr int16_t PAGE_PREV = 1;
@@ -484,7 +485,7 @@ void OpdsBookBrowserActivity::navigateToEntry(const OpdsEntry& entry) {
 }
 
 void OpdsBookBrowserActivity::navigateBack() {
-  if (navigationHistory.empty()) {
+  if (navigationHistory.empty() || mappedInput.getHeldTime() >= GO_HOME_MS) {
     onGoHome();
     return;
   }
@@ -593,10 +594,11 @@ void OpdsBookBrowserActivity::downloadBook(const OpdsEntry& book) {
   HttpDownloader::DownloadError result;
   for (int attempt = 0; attempt < 2; ++attempt) {
     {
-      const freeink::opds::HttpAuth dlAuth = opdsClient.downloadAuth();
+      const freeink::opds::HttpAuth dlAuth = opdsClient.downloadAuth(downloadUrl);
       std::string dlUser = dlAuth.username;
       std::string dlPass = dlAuth.password;
-      if (dlAuth.bearer.empty() && dlUser.empty() && !server.username.empty()) {
+      if (dlAuth.bearer.empty() && dlUser.empty() && !server.username.empty() &&
+          freeink::fetchOrigin(downloadUrl) == freeink::fetchOrigin(server.url)) {
         dlUser = server.username;
         dlPass = server.password;
       }
@@ -627,7 +629,6 @@ void OpdsBookBrowserActivity::downloadBook(const OpdsEntry& book) {
     }
     if (!authenticated) break;
   }
-
 #if defined(ESP32) && defined(BOARD_HAS_PSRAM) && __has_include(<esp_heap_caps.h>)
   if (hasPsram) {
     heap_caps_malloc_extmem_enable(4096);
@@ -656,7 +657,7 @@ void OpdsBookBrowserActivity::downloadLcpBook(const OpdsEntry& book) {
   {
     int status = 0;
     HttpDownloader::FetchOptions options;
-    const freeink::opds::HttpAuth auth = opdsClient.downloadAuth();
+    const freeink::opds::HttpAuth auth = opdsClient.downloadAuth(licenseUrl);
     options.username = auth.username;
     options.password = auth.password;
     options.bearer = auth.bearer;
@@ -991,7 +992,7 @@ void OpdsBookBrowserActivity::loadDetailCover(const std::string& docUrl, const s
     LOG_INF("OPDS", "Skipping cover: low heap");
     return;
   }
-  const freeink::opds::HttpAuth auth = opdsClient.downloadAuth();
+  const freeink::opds::HttpAuth auth = opdsClient.downloadAuth(url);
   std::vector<HttpDownloader::Header> headers = auth.headers;
   if (!auth.bearer.empty()) headers.push_back({"Authorization", "Bearer " + auth.bearer});
   const auto result = HttpDownloader::downloadToFile(url, tmp, nullptr, nullptr, auth.username, auth.password, headers);

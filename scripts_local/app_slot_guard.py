@@ -8,19 +8,26 @@
 # Arduino bootloader at 0x0, a partition table at 0x8000 and boot_app0 at
 # 0xE000, and 0xE000 is inside that NVS. Upstream's script strips those three
 # images (crosspoint-reader #4248, fixed in #4510 after its first version only
-# cleared FLASH_EXTRA_IMAGES, too late to matter). The check below reads the
-# command esptool will actually run and refuses it if anything but the app is in it.
+# cleared FLASH_EXTRA_IMAGES, too late to matter). The check below is the one
+# Miguel Schulz's #320 added in his own copy of that script: read the command
+# esptool will actually run, and refuse it if anything but the app is in it. A
+# platform update that appends images some other way, or a sync that loses
+# upstream's fix, then fails here loudly instead of writing over the vendor's
+# partitions.
 #
 # Five other targets write flash without going through the upload command at
 # all, and are refused outright for these envs:
-#   erase, erase_upload    erase the WHOLE chip: bootloader, NVS and safeboot
+#   erase, erase_upload  erase the WHOLE chip: bootloader, NVS and safeboot
 #   uploadfs, uploadfsota  write a filesystem image into the `spiffs` partition
-#   __debug                `pio debug`, which loads the image through GDB and OpenOCD
+#   __debug  `pio debug`, which loads the image through GDB and OpenOCD
 #
 # And one file is removed after every build: firmware.factory.bin, the merged
 # image the platform makes for "flash this at 0x0". With the extra images
 # stripped it is 0xE0000 bytes of 0xFF and then the app, so written where its
 # name says it goes it erases the vendor's bootloader, table, NVS and safeboot.
+#
+# host-tests/appslot runs upstream's script and this one against the flag
+# layout platform-espressif32's builder/main.py produces.
 import os
 
 Import("env")  # noqa: F821  -- injected by SCons/PlatformIO
@@ -28,6 +35,9 @@ Import("env")  # noqa: F821  -- injected by SCons/PlatformIO
 from SCons.Script import COMMAND_LINE_TARGETS  # noqa: E402
 
 REFUSED_TARGETS = ("erase", "erase_upload", "uploadfs", "uploadfsota", "__debug")
+# The upload command platform-espressif32 builds for esptool. The app goes at
+# $ESP32_APP_OFFSET, which the platform takes from the table's ota_0 row; every
+# other image rides in $UPLOADERFLAGS as an "<offset> <path>" pair.
 APP_WRITE = "$ESP32_APP_OFFSET $SOURCE"
 
 

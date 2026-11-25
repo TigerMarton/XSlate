@@ -77,7 +77,8 @@ bool readAt(void* ctx, const uint32_t offset, void* dst, const uint32_t len) {
 // Today, as YYYYMMDD. A clock earlier than this firmware's build cannot be
 // today (a never-set RTC reads months back), so it falls back to the newest
 // puzzle in the pack, which is what indexOnOrBefore already does for any date
-// past the end.
+// past the end. Without that, the menu promised the newest puzzle and PLAY
+// opened the clock's.
 uint32_t today() {
   const time_t now = time(nullptr);
   if (!clockfloor::trusted(static_cast<int64_t>(now))) return 99999999u;

@@ -55,21 +55,23 @@ def check(ok, msg):
         print(f"FAIL appsettings  {msg}")
 
 
-# The declaration lives in two files: the constructor calls in the .cpp, the
-# runtime-built rows (font family, size, dictionary) in the header. Read as one.
-LISTS = ["src/SettingsList.h", "src/SettingsList.cpp"]
-LIST = " + ".join(LISTS)
+LIST = "src/SettingsList.h"
+# CrossPoint 2.0 (#4085) moved the rows themselves into forEachBaseSetting() in
+# SettingsList.cpp; the header keeps the runtime-built rows. Both are read as
+# one, so a row declared in either is counted.
+LIST_CPP = "src/SettingsList.cpp"
 # Files that MUST mention every setting: the declaration, the struct that holds
 # it, and the activity that sorts the fork's rows. A reader here says nothing
 # about who owns the value.
 PLUMBING = {
-    *LISTS,
+    LIST,
+    LIST_CPP,
     "src/CrossPointSettings.h",
     "src/CrossPointSettings.cpp",
     "src/activities/settings/SettingsActivity.cpp",
 }
 
-list_src = "\n".join(open(p).read() for p in LISTS)
+list_src = open(LIST).read() + "\n" + open(LIST_CPP).read()
 
 
 def calls(src):

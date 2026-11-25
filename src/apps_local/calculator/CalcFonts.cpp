@@ -22,6 +22,7 @@ EpdFont mid44(&calc_jersey_44);
 EpdFont tiny34(&calc_jersey_34);
 EpdFont finest26(&calc_jersey_26);
 
+// Point sizes are the ones each cut was converted at (its header's "size:").
 EpdFontFamily labelFamily(28, &label28);
 EpdFontFamily smallFamily(20, &small20);
 EpdFontFamily numberFamily(56, &number56);

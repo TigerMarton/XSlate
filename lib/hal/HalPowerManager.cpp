@@ -157,7 +157,7 @@ void HalPowerManager::setPowerSaving(bool enabled) {
 
   if (wakeOnHeldButton) {
     freeink::PowerManager::armPowerButtonWakeup();
-    if (timerWakeMicros > 0) esp_sleep_enable_timer_wakeup(timerWakeMicros);
+    freeink::PowerManager::armTimerWakeup(timerWakeMicros);
     freeink::PowerManager::deepSleep();
   }
   // Waits for the power button to be physically released (so holding it doesn't
@@ -230,12 +230,16 @@ uint16_t HalPowerManager::getBatteryPercentage() const {
 
 HalPowerManager::Lock::Lock() {
   xSemaphoreTake(powerManager.modeMutex, portMAX_DELAY);
-  const bool wasUnlocked = (powerManager.lockCount == 0);
-  ++powerManager.lockCount;
-  powerManager.currentLockMode = NormalSpeed;
-  valid = true;
+  // Current limitation: only one lock at a time
+  if (powerManager.currentLockMode != None) {
+    LOG_ERR("PWR", "Lock already held, ignore");
+    valid = false;
+  } else {
+    powerManager.currentLockMode = NormalSpeed;
+    valid = true;
+  }
   xSemaphoreGive(powerManager.modeMutex);
-  if (wasUnlocked) {
+  if (valid) {
     // Immediately restore normal CPU frequency if currently in low-power mode
     powerManager.setPowerSaving(false);
   }
@@ -243,11 +247,8 @@ HalPowerManager::Lock::Lock() {
 
 HalPowerManager::Lock::~Lock() {
   xSemaphoreTake(powerManager.modeMutex, portMAX_DELAY);
-  if (valid && powerManager.lockCount > 0) {
-    --powerManager.lockCount;
-    if (powerManager.lockCount == 0) {
-      powerManager.currentLockMode = None;
-    }
+  if (valid) {
+    powerManager.currentLockMode = None;
   }
   xSemaphoreGive(powerManager.modeMutex);
 }

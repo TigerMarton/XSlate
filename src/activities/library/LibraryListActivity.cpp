@@ -12,13 +12,11 @@
 #include <Utf8.h>
 
 #include <algorithm>
-#include <array>
 #include <cstdio>
 
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
 #include "RecentBooksStore.h"
-#include "activities/network/NearbyBookTransferActivity.h"
 #include "activities/util/ConfirmationActivity.h"
 #include "activities/util/KeyboardEntryActivity.h"
 #include "components/UIScale.h"
@@ -38,6 +36,22 @@ constexpr int SIDE_PADDING = 12;
 int bottomCornerClearance() {
   const auto& board = BoardConfig::ACTIVE;
   return board.bottomCornerRadius != 0 ? board.bottomCornerRadius : board.cornerRadius;
+}
+
+// fork-local seam: the position readout sits on the list rows' right edge
+// (the theme's list inset), not on a margin of its own; and on touch boards,
+// where no button hints are drawn and the band they leave is zero, it keeps a
+// margin above the glass's bottom edge it used to sit on. Both are measured
+// from the viewable area, and a board with rounded bottom corners keeps
+// upstream's corner clearance.
+int readoutEdgeMargin(const ThemeMetrics& metrics) {
+  const int inset = metrics.listInset > 0 ? metrics.listInset : SIDE_PADDING;
+  return std::max(inset, bottomCornerClearance() + SIDE_PADDING);
+}
+// The bottom margin stays SIDE_PADDING: the list above it is sized to the
+// space left, and 8px more of margin cut its last row's descenders.
+int readoutBottomMargin(const ThemeMetrics& metrics) {
+  return metrics.buttonHintsHeight > 0 ? metrics.buttonHintsHeight : SIDE_PADDING;
 }
 
 constexpr unsigned long LONG_PRESS_MS = 1000;
@@ -297,61 +311,37 @@ void LibraryListActivity::showRecentBookOptions(const int entry) {
     }
   }
 
-  enum class RowAction : uint8_t { Open, SendNearby, RemoveRecent, Delete, Rebuild };
-  const char* labels[5]{};
-  std::array<RowAction, 5> actions{};
-  int optionCount = 0;
-  auto addOption = [&](const char* label, const RowAction action) {
-    labels[optionCount] = label;
-    actions[optionCount] = action;
-    ++optionCount;
-  };
-  addOption(tr(STR_OPEN), RowAction::Open);
-  if (NearbyBookTransferActivity::supportedFile(path)) addOption(tr(STR_SEND_NEARBY_BOOK), RowAction::SendNearby);
-  if (isStoreRow) addOption(tr(STR_REMOVE_FROM_RECENTS), RowAction::RemoveRecent);
-  addOption(tr(STR_DELETE), RowAction::Delete);
-  addOption(tr(STR_LIBRARY_REBUILD), RowAction::Rebuild);
-
+  const char* STORE_OPTIONS[] = {tr(STR_OPEN), tr(STR_REMOVE_FROM_RECENTS), tr(STR_DELETE), tr(STR_LIBRARY_REBUILD)};
+  const char* INDEX_OPTIONS[] = {tr(STR_OPEN), tr(STR_DELETE), tr(STR_LIBRARY_REBUILD)};
   app.clearTapFlash();
-  optionPopup.show(tr(STR_LIBRARY), title.c_str(), labels, optionCount, 0,
-                   [this, path, title, actions, optionCount](const int choice) {
+  optionPopup.show(tr(STR_LIBRARY), title.c_str(), isStoreRow ? STORE_OPTIONS : INDEX_OPTIONS, isStoreRow ? 4 : 3, 0,
+                   [this, path, title, isStoreRow](const int choice) {
                      swallowHeldReleases();
-                     if (choice < 0 || choice >= optionCount) return;
-                     switch (actions[choice]) {
-                       case RowAction::Open:
+                     switch (choice) {
+                       case 0:
                          openBookByPath(path);
                          break;
-                       case RowAction::SendNearby:
-                         sendBookNearby(path);
+                       case 1:
+                         if (isStoreRow) {
+                           promptRemoveRecentBook(path, title);
+                         } else {
+                           promptDeleteBookByPath(path, title);
+                         }
                          break;
-                       case RowAction::RemoveRecent:
-                         promptRemoveRecentBook(path, title);
+                       case 2:
+                         if (isStoreRow)
+                           promptDeleteBookByPath(path, title);
+                         else
+                           promptRebuildIndex();
                          break;
-                       case RowAction::Delete:
-                         promptDeleteBookByPath(path, title);
+                       case 3:
+                         if (isStoreRow) promptRebuildIndex();
                          break;
-                       case RowAction::Rebuild:
-                         promptRebuildIndex();
+                       default:
                          break;
                      }
                    });
   requestUpdate();
-}
-
-void LibraryListActivity::sendBookNearby(const std::string& path) {
-  const bool reopenIndex = index.isOpen();
-  index.close();
-  auto sender = makeUniqueNoThrow<NearbyBookTransferActivity>(renderer, mappedInput,
-                                                              NearbyBookTransferActivity::Mode::Send, path);
-  if (!sender) {
-    LOG_ERR("LIB", "OOM: nearby sender");
-    if (reopenIndex && !index.open(library::libraryIndexPath())) LOG_ERR("LIB", "cannot reopen library index");
-    return;
-  }
-  startActivityForResult(std::move(sender), [this, reopenIndex](const ActivityResult&) {
-    swallowHeldReleases();
-    if (reopenIndex && !index.open(library::libraryIndexPath())) LOG_ERR("LIB", "cannot reopen library index");
-  });
 }
 
 #if FREEINK_CAP_TOUCH
@@ -460,7 +450,7 @@ void LibraryListActivity::promptDeleteBookByPath(const std::string& path, const 
       if (!result.isCancelled) {
         LOG_DBG("LIB", "deleting %s", path.c_str());
         if (!removeBookFile(path)) LOG_ERR("LIB", "cannot delete %s", path.c_str());
-        if (RECENT_BOOKS.removeByPath(path)) RECENT_BOOKS.saveToFile();
+        RECENT_BOOKS.removeByPath(path);  // saves on removal
         GUI.drawPopup(renderer, tr(STR_LIBRARY_REBUILDING));
         rebuildIndex();
       }
@@ -1037,7 +1027,7 @@ void LibraryListActivity::buildScreen(UiScreen& screen) {
   buildHeader(screen);
   screen.setContentMarginFromScreen(
       fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
-                  static_cast<int16_t>(bottomInset + metrics.buttonHintsHeight + readoutReserved), 0});
+                  static_cast<int16_t>(bottomInset + readoutBottomMargin(metrics) + readoutReserved), 0});
 
   if (!degraded) buildTabBar(screen);
   if (bookRowCount() == 0) {
@@ -1070,11 +1060,11 @@ void LibraryListActivity::drawPositionReadout() const {
   snprintf(buf, sizeof(buf), positionFormat, selectedEntry() + 1, count);
   const auto& metrics = UITheme::getInstance().getMetrics();
   const int width = renderer.getTextWidth(SMALL_FONT_ID, buf);
-  // Bottom-right of the viewable area, clear of the bezel and rounded corner.
+  // Bottom-right of the viewable area, on the list rows' right edge.
   const Rect area = UITheme::getContentArea(renderer);
-  const int right = std::max(renderer.getScreenWidth() - area.x - area.width, bottomCornerClearance());
-  const int x = renderer.getScreenWidth() - right - width - SIDE_PADDING;
-  const int y = area.y + area.height - metrics.buttonHintsHeight - renderer.getLineHeight(SMALL_FONT_ID);
+  const int right = renderer.getScreenWidth() - area.x - area.width;
+  const int x = renderer.getScreenWidth() - right - width - readoutEdgeMargin(metrics);
+  const int y = area.y + area.height - readoutBottomMargin(metrics) - renderer.getLineHeight(SMALL_FONT_ID);
   renderer.drawText(SMALL_FONT_ID, x, y, buf, true);
 }
 

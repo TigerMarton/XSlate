@@ -10,6 +10,9 @@
 #include <esp_sleep.h>
 
 #include <algorithm>
+#if FREEINK_DEVICE_LILYGO
+#include <BoardT5S3.h>
+#endif
 
 // Dev-build synthetic input (see lib/DevInput/DevInputInjector.h): every input
 // read consults the injector's frame first, so a host-scheduled tap or button
@@ -20,9 +23,6 @@
   if (expr) return true;
 #else
 #define DEV_INPUT(expr)
-#endif
-#if FREEINK_DEVICE_LILYGO
-#include <BoardT5S3.h>
 #endif
 
 // Global HalGPIO instance

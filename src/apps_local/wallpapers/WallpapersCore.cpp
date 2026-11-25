@@ -143,7 +143,8 @@ bool drawsPinnedSleep(const uint8_t sleepScreenMode, const bool quickResumeAfter
   // 1. Quick resume short-circuits every mode, including the custom ones.
   if (sleepScreenMode == kSleepQuickResume) return false;
   if (fromTimeout && quickResumeAfterTimeout) return false;
-  // 2. The transparent modes have their own art (/sleep-overlay.*), not this file.
+  // 2. The transparent modes have their own art (/sleep-overlay.*), not this
+  // file; Cover + Transparent lays it over the book cover.
   if (sleepScreenMode == kSleepTransparentCustom || sleepScreenMode == kSleepCoverTransparent) return false;
   // 3. and 4.
   if (sleepScreenMode == kSleepCustom) return true;

@@ -125,7 +125,9 @@ void PluginHubInstallActivity::cleanupStagedFiles() {
 }
 
 void PluginHubInstallActivity::wifiSelectionCancelled() {
-  // Not ours to put down if Developer Mode brought it up.
+  // Not ours to drop if Developer Mode raised it: the picker hands the radio
+  // back to devmode:: on its way out, and turning it off here would cut the
+  // Wi-Fi flash surface off with the toggle still reading On.
   if (!devmode::holdsRadio()) {
     WiFi.disconnect(true);
     WiFi.mode(WIFI_OFF);

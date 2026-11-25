@@ -57,6 +57,8 @@ EpdFont readingBold16(&reading_serif_bold_16);
 EpdFont instrument10(&instrument_10);
 EpdFont instrument13(&instrument_13);
 EpdFont instrument24(&instrument_24);
+// Point sizes are the ones each cut was converted at (its header's "size:");
+// GfxRenderer derives the reader's spaced line height from them.
 EpdFontFamily displayFamily(30, &display30);
 EpdFontFamily largeFamily(44, &large44);
 EpdFontFamily hugeFamily(64, &huge64);
@@ -154,6 +156,11 @@ void verifyCutMetrics() {
             pair.name, pair.data->advanceY, pair.cut->lineHeight, pair.data->ascender, pair.cut->ascender, ink,
             pair.cut->inkHeight);
   }
+}
+
+bool readingCutsCarry(const uint32_t cp) {
+  return readingFamily.hasCodepoint(cp) && readingBoldFamily.hasCodepoint(cp) && readingSmallFamily.hasCodepoint(cp) &&
+         readingBoldSmallFamily.hasCodepoint(cp);
 }
 
 void ensureFonts(GfxRenderer& renderer) {

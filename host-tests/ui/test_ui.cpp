@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -42,6 +43,8 @@
 #include "../../src/apps_local/picross/PicrossScreens.h"
 #include "../../src/apps_local/player/PlayerAvatar.h"
 #include "../../src/apps_local/player/PlayerScreen.h"
+#include "../../src/apps_local/readingstats/ReadingStatsScreens.h"
+#include "../../src/apps_local/readingstats/ReadingStatsTitles.h"
 #include "../../src/apps_local/seasalt/SeaSaltScreens.h"
 #include "../../src/apps_local/solitaire/SolitaireScreens.h"
 #include "../../src/apps_local/study/StudyScreens.h"
@@ -51,6 +54,7 @@
 #include "../../src/apps_local/trivia/TriviaScreens.h"
 #include "../../src/apps_local/ui/ToyboxFormat.h"
 #include "../../src/apps_local/ui/ToyboxIcons.h"
+#include "../../src/apps_local/ui/ToyboxInk.h"
 #include "../../src/apps_local/ui/ToyboxText.h"
 #include "../../src/apps_local/ui/ToyboxWrappedText.h"
 #include "../../src/apps_local/wallpapers/WallpapersCore.h"
@@ -92,6 +96,12 @@ class FakeTarget final : public fui::DrawTarget {
     // the terrain card for as long as the card existed. It is only assertable
     // if the assertion can see maxLines.
     fui::TextStyle style;
+    // The line height the run's font had WHEN it was drawn. A screen that
+    // rebinds its slots between passes draws two runs in one slot at two
+    // sizes, and only this says which size a run was.
+    int16_t line = 0;
+    // And its measured width at that moment, for the same reason.
+    int16_t width = 0;
   };
 
   // An avatar is four stacked 1-bpp masks and no text at all, so without
@@ -177,6 +187,11 @@ class FakeTarget final : public fui::DrawTarget {
   // one paragraph gaining a line while another loses one -- that a check
   // counting lines cannot see at all.
   std::vector<std::pair<std::string, int16_t>> kerns;
+  // One cell per CHARACTER rather than per byte. Off by default like the two
+  // above. The keyboard test needs it: a key cap is one letter, and at a byte
+  // a cell an "ü" or a "й" would read as two letters wide and fail a key it
+  // fits on the panel.
+  bool perCodePoint = false;
 
   fui::Size measureText(const fui::FontId font, const char* text, const fui::TextStyle style) const override {
     ++measureCalls;
@@ -189,7 +204,14 @@ class FakeTarget final : public fui::DrawTarget {
       }
     }
     if (style.bold) cell = static_cast<int16_t>(cell + boldBonus);
-    int32_t w = static_cast<int32_t>(std::strlen(text)) * cell;
+    int32_t chars = static_cast<int32_t>(std::strlen(text));
+    if (perCodePoint) {
+      chars = 0;
+      for (const char* c = text; *c != 0; ++c) {
+        if ((static_cast<unsigned char>(*c) & 0xC0) != 0x80) ++chars;
+      }
+    }
+    int32_t w = chars * cell;
     if ((kernBonus != 0 && !kernSeq.empty()) || !kerns.empty()) {
       const std::string run(text);
       if (kernBonus != 0 && !kernSeq.empty()) {
@@ -205,7 +227,16 @@ class FakeTarget final : public fui::DrawTarget {
     if (w < 0) w = 0;
     return fui::Size{static_cast<int16_t>(w), lineH};
   }
-  int16_t lineHeight(const fui::FontId) const override { return lineH; }
+  // Per-font line heights, OFF by default like fontWidths below. A screen that
+  // places text by its ink needs a target whose slots answer the real cuts'
+  // line heights, so ToyboxTokens' cut table finds their metrics.
+  std::vector<std::pair<fui::FontId, int16_t>> fontLines;
+  int16_t lineHeight(const fui::FontId font) const override {
+    for (const auto& entry : fontLines) {
+      if (entry.first == font) return entry.second;
+    }
+    return lineH;
+  }
 
   void fill(const fui::Rect rect, const fui::Paint paint, const uint8_t = 0, const uint8_t = 0xFF) override {
     if (paint.kind != fui::PaintKind::None) {
@@ -224,7 +255,10 @@ class FakeTarget final : public fui::DrawTarget {
     triangles.push_back(Triangle{a, b, c, paint.color});
   }
   void text(const fui::Rect rect, const char* text, const fui::TextStyle style) override {
-    if (text != nullptr) texts.push_back(TextRun{rect, text, style.color, style});
+    if (text != nullptr) {
+      texts.push_back(
+          TextRun{rect, text, style.color, style, lineHeight(style.font), measureText(style.font, text, style).width});
+    }
   }
   void bitmap(const fui::Rect rect, const fui::BitmapRef bitmap, const fui::BitmapMode, const fui::Paint paint = {},
               const fui::Rotation = fui::Rotation::None) override {
@@ -5542,6 +5576,64 @@ void testStudyDeckUnderAWrongClockSaysTheDateNotTheCount() {
     CHECK(out.target.drew("WRONG DATE"));
     CHECK(!out.target.drew("3 WAITING IN YOUR OTHER DECK"));
     CHECK(!out.target.drew("REVIEW ANOTHER DECK"));
+  }
+}
+
+// The ornament's top bracket stands as far below the words above it as the
+// bottom bracket stands above its caption, ink to ink. With a deck name and a
+// scope line it stood 5px under the scope line against the caption's 16
+// (#340 review). Every state the door has above the ornament, and every door
+// count below it.
+void testStudyDeckBracketsClearTheWordsAboveThem() {
+  int forecast[studyui::kForecastDays] = {289, 4, 0, 12, 0, 0, 3, 0, 0, 0, 1, 0, 0, 0};
+  for (int state = 0; state < 4; ++state) {
+    for (const bool paired : {false, true}) {
+      studyui::DeckModel model = deckWithWork(forecast);
+      model.paired = paired;
+      if (state >= 1) {
+        model.lifetimeReviews = 40;
+        model.retention = 85;
+        model.streak = 3;
+      }
+      if (state >= 2) {
+        model.deckCount = 3;
+        model.deckIndex = 1;
+        model.otherWaiting = 2293;
+      }
+      if (state == 3) model.writeFailed = true;
+      Rendered out;
+      buildStudyDeck(out, model);
+      int armTop = 800;
+      int armBottom = -1;
+      for (const auto& fill : out.target.fills) {
+        const bool arm =
+            (fill.width == 32 && fill.height == toybox::kFrame) || (fill.width == toybox::kFrame && fill.height == 32);
+        if (!arm) continue;
+        armTop = std::min<int>(armTop, fill.y);
+        armBottom = std::max<int>(armBottom, fill.bottom());
+      }
+      // The words above: the lowest ink above the top arm. The caption: the
+      // first ink below the bottom arm.
+      int above = -1;
+      int below = 800;
+      for (const auto& run : out.target.texts) {
+        if (run.text.empty()) continue;
+        const fui::Rect ink = inkBandOf(run);
+        if (ink.bottom() <= armTop && run.rect.y > toybox::kHeaderHeight) above = std::max<int>(above, ink.bottom());
+        if (ink.y >= armBottom) below = std::min<int>(below, ink.y);
+      }
+      CHECK(armBottom > 0 && above > 0 && below < 800);
+      const int topAir = armTop - above;
+      const int bottomAir = below - armBottom;
+      if (topAir < bottomAir) {
+        ++checksFailed;
+        std::printf(
+            "FAIL study door (state %d%s): top bracket %dpx under the words above it, caption %dpx under "
+            "the bottom bracket\n",
+            state, paired ? ", paired" : "", topAir, bottomAir);
+      }
+      ++checksRun;
+    }
   }
 }
 
@@ -15295,6 +15387,323 @@ void theMenuOffersTodayOnlyWhenThereIsOne() {
 
 }  // namespace wordletest
 
+void testToyboxScrollTrackEndsWithTheRows() {
+  const auto measure = [](const Rendered& out, const fui::Rect& band, int& rowsBottom, int& trackBottom) {
+    rowsBottom = -1;
+    trackBottom = -1;
+    for (const auto& stroke : out.target.strokes) {
+      if (stroke.rect.y >= band.y && stroke.rect.width > band.width / 2)
+        rowsBottom = std::max<int>(rowsBottom, stroke.rect.bottom());
+    }
+    for (const auto& fill : out.target.fills) {
+      if (fill.width == toybox::themeTokens().listScrollWidth && fill.height > 20 && fill.y >= band.y)
+        trackBottom = std::max<int>(trackBottom, fill.bottom());
+    }
+  };
+  std::vector<std::string> labels;
+  std::vector<fui::ListItem> items(40);
+  labels.reserve(40);
+  for (int i = 0; i < 40; ++i) labels.push_back("Story number " + std::to_string(i));
+  for (int i = 0; i < 40; ++i) {
+    items[static_cast<size_t>(i)].label = labels[static_cast<size_t>(i)].c_str();
+    items[static_cast<size_t>(i)].actionValue = static_cast<int16_t>(i);
+  }
+  hnui::ListModel model;
+  model.items = items.data();
+  model.count = 40;
+  Rendered out;
+  const fui::DeviceContext ctx = device();
+  const fui::InputSnapshot noInput{};
+  toybox::Frame frame(out.target, ctx, noInput, out.interactions);
+  toybox::Screen screen(frame, toybox::themeTokens());
+  hnui::buildList(screen, model);
+  int rowsBottom = 0;
+  int trackBottom = 0;
+  measure(out, hnui::listBand(device()), rowsBottom, trackBottom);
+  CHECK(rowsBottom > 0 && trackBottom > 0);
+  if (trackBottom != rowsBottom) {
+    ++checksFailed;
+    std::printf("FAIL hacker news: the scroll track ends at %d, the rows at %d\n", trackBottom, rowsBottom);
+  }
+  ++checksRun;
+}
+
+// --- Reading Stats -------------------------------------------------------
+
+namespace rstats {
+
+// A fortnight ending on a Wednesday: this week is the last four columns.
+rstatsui::MainModel weekModel(const rstatsui::BookRow* books, const int count) {
+  rstatsui::MainModel model;
+  model.anySession = true;
+  model.year = 2026;
+  model.weekSeconds = 214 * 60;
+  model.streak = 9;
+  const char letters[] = "TFSSMTWTFSSMTW";
+  const uint32_t minutes[] = {28, 0, 120, 83, 0, 53, 46, 39, 32, 101, 124, 41, 34, 15};
+  for (int i = 0; i < rstatsui::kChartCells; ++i) {
+    model.chart[i].seconds = minutes[i] * 60;
+    model.chart[i].letter = letters[i];
+    model.chart[i].thisWeek = i >= 10;
+    model.chart[i].today = i == 13;
+  }
+  model.books = books;
+  model.bookCount = count;
+  return model;
+}
+
+const rstatsui::BookRow kBooks[] = {
+    {"The Left Hand of Darkness", "16 NOV"},
+    {"The Hitchhiker's Guide to the Galaxy", "2 NOV"},
+    {"Le Comte de Monte-Cristo", "1 OCT"},
+    {"The Strange Case of Dr Jekyll and Mr Hyde", "8 SEP"},
+    {"Master and Margarita", "19 AUG"},
+    {"Godel, Escher, Bach", "2 JUL"},
+    {"Zen and the Art of Motorcycle Maintenance", "14 JUN"},
+    {"Sapiens", "30 APR"},
+    {"Cien anos de soledad", "21 MAR"},
+    {"Norwegian Wood", "3 FEB"},
+    {"Frankenstein", "9 JAN"},
+};
+constexpr int kBookCount = static_cast<int>(sizeof(kBooks) / sizeof(kBooks[0]));
+
+void buildMain(Rendered& out, const rstatsui::MainModel& model, rstatsui::Titles& titles) {
+  const fui::DeviceContext ctx = device();
+  const fui::InputSnapshot noInput{};
+  toybox::Frame frame(out.target, ctx, noInput, out.interactions);
+  toybox::Screen screen(frame, toybox::themeTokens());
+  rstatsui::buildMain(screen, model, titles);
+}
+
+void buildBooks(Rendered& out, const rstatsui::BooksModel& model, rstatsui::Titles& titles) {
+  const fui::DeviceContext ctx = device();
+  const fui::InputSnapshot noInput{};
+  toybox::Frame frame(out.target, ctx, noInput, out.interactions);
+  toybox::Screen screen(frame, toybox::themeTokens());
+  rstatsui::buildBooks(screen, model, titles);
+}
+
+const FakeTarget::TextRun* runOf(const Rendered& out, const char* exact) {
+  for (const auto& run : out.target.texts) {
+    if (run.text == exact) return &run;
+  }
+  return nullptr;
+}
+
+bool overlaps(const fui::Rect& a, const fui::Rect& b) {
+  return a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom();
+}
+
+}  // namespace rstats
+
+void testReadingStatsMainSaysTheWeekTheStreakAndTheYear() {
+  Rendered out;
+  rstatsui::Titles titles;
+  rstats::buildMain(out, rstats::weekModel(rstats::kBooks, rstats::kBookCount), titles);
+  CHECK(drewText(out, "READING STATS"));
+  CHECK(rstats::runOf(out, "3 HR 34 MIN") != nullptr);
+  CHECK(rstats::runOf(out, "THIS WEEK") != nullptr);
+  CHECK(rstats::runOf(out, "9 DAY STREAK") != nullptr);
+  CHECK(rstats::runOf(out, "FINISHED IN 2026") != nullptr);
+  CHECK(rstats::runOf(out, "11 BOOKS") != nullptr);
+  // Every column with reading carries its number, and the empty ones none.
+  CHECK(rstats::runOf(out, "124") != nullptr && rstats::runOf(out, "28") != nullptr);
+  CHECK(rstats::runOf(out, "0") == nullptr);
+  // Today's letter is knocked out of black; no other letter is.
+  int whiteLetters = 0;
+  for (const auto& run : out.target.texts) {
+    if (run.text.size() == 1 && run.color == fui::Color::White) ++whiteLetters;
+  }
+  CHECK(whiteLetters == 1);
+}
+
+void testReadingStatsThisWeekIsSolidAndLastWeekDithered() {
+  Rendered out;
+  rstatsui::Titles titles;
+  const rstatsui::MainModel model = rstats::weekModel(rstats::kBooks, 2);
+  rstats::buildMain(out, model, titles);
+  int dithered = 0;
+  for (const fui::Paint& paint : out.target.fillPaints) {
+    if (paint.kind == fui::PaintKind::Dither) ++dithered;
+  }
+  int earlierDays = 0;
+  for (const rstatsui::Day& day : model.chart) {
+    if (!day.thisWeek && day.seconds >= 60) ++earlierDays;
+  }
+  CHECK(earlierDays == 8);
+  CHECK(dithered == earlierDays);
+}
+
+void testReadingStatsChartNumbersNeverCollide() {
+  Rendered out;
+  rstatsui::Titles titles;
+  rstatsui::MainModel model = rstats::weekModel(rstats::kBooks, 0);
+  // The widest numbers a column can carry, side by side.
+  for (rstatsui::Day& day : model.chart) day.seconds = 999 * 60;
+  model.chart[5].seconds = 1439 * 60;  // a whole day: hours, not four digits
+  rstats::buildMain(out, model, titles);
+  std::vector<fui::Rect> numbers;
+  for (const auto& run : out.target.texts) {
+    if (run.text == "999" || run.text == "23H") numbers.push_back(run.rect);
+  }
+  CHECK(numbers.size() == 14);
+  CHECK(rstats::runOf(out, "1439") == nullptr);
+  bool apart = true;
+  for (size_t i = 0; i < numbers.size(); ++i) {
+    for (size_t j = i + 1; j < numbers.size(); ++j) apart = apart && !rstats::overlaps(numbers[i], numbers[j]);
+  }
+  CHECK(apart);
+}
+
+void testReadingStatsDoorOpensTheYearAndNothingSitsOnIt() {
+  Rendered out;
+  rstatsui::Titles titles;
+  rstats::buildMain(out, rstats::weekModel(rstats::kBooks, rstats::kBookCount), titles);
+  const fui::DeviceContext ctx = device();
+  const int doorY = ctx.height - toybox::kMargin - toybox::kPillHeight / 2;
+  CHECK(out.tap(ctx.width / 2, doorY).action == rstatsui::ActionAllBooks);
+  CHECK(out.tap(toybox::kMargin + 4, doorY).action == rstatsui::ActionAllBooks);
+  CHECK(out.tap(ctx.width - toybox::kMargin - 4, doorY).action == rstatsui::ActionAllBooks);
+  CHECK(rstats::runOf(out, "ALL 11 BOOKS") != nullptr);
+  // The rows the screen showed are the newest, in order, and none of them
+  // reaches the door or the foot of the panel.
+  CHECK(titles.count >= 2 && titles.count < rstats::kBookCount);
+  const fui::Rect door =
+      fui::makeRect(toybox::kMargin, static_cast<int16_t>(ctx.height - toybox::kMargin - toybox::kPillHeight),
+                    static_cast<int16_t>(ctx.width - 2 * toybox::kMargin), toybox::kPillHeight);
+  for (int i = 0; i < titles.count; ++i) {
+    CHECK(std::string(titles.slots[i].title) == rstats::kBooks[i].title);
+    CHECK(!rstats::overlaps(titles.slots[i].box, door));
+    CHECK(titles.slots[i].box.right() <= ctx.width - toybox::kMargin);
+  }
+  // Each title sits beside its own date, on the same row.
+  for (int i = 0; i < titles.count; ++i) {
+    const auto* date = rstats::runOf(out, rstats::kBooks[i].date);
+    CHECK(date != nullptr && date->rect.y >= titles.slots[i].box.y - 10 &&
+          date->rect.bottom() <= titles.slots[i].box.bottom() + 10);
+    CHECK(date != nullptr && date->rect.right() <= titles.slots[i].box.x);
+  }
+}
+
+void testReadingStatsAShortYearHasNoDoor() {
+  Rendered out;
+  rstatsui::Titles titles;
+  rstats::buildMain(out, rstats::weekModel(rstats::kBooks, 2), titles);
+  CHECK(!out.has(rstatsui::ActionAllBooks));
+  CHECK(titles.count == 2);
+  CHECK(rstats::runOf(out, "2 BOOKS") != nullptr);
+  Rendered one;
+  rstatsui::Titles oneTitle;
+  rstats::buildMain(one, rstats::weekModel(rstats::kBooks, 1), oneTitle);
+  CHECK(rstats::runOf(one, "1 BOOK") != nullptr);
+}
+
+void testReadingStatsFirstRunSaysWhatWillAppear() {
+  Rendered out;
+  rstatsui::Titles titles;
+  rstatsui::MainModel model;
+  model.year = 2026;
+  rstats::buildMain(out, model, titles);
+  CHECK(rstats::runOf(out, "0 MIN") != nullptr);
+  CHECK(rstats::runOf(out, "NO STREAK") != nullptr);
+  CHECK(rstats::runOf(out, "MINUTES READ SHOW UP HERE") != nullptr);
+  CHECK(rstats::runOf(out, "NONE YET") != nullptr);
+  CHECK(titles.count == 0);
+  CHECK(!out.has(rstatsui::ActionAllBooks));
+}
+
+void testReadingStatsWithoutAClockShowsOnlyHowToSetIt() {
+  Rendered out;
+  rstatsui::Titles titles;
+  rstatsui::MainModel model = rstats::weekModel(rstats::kBooks, rstats::kBookCount);
+  model.clockSet = false;
+  rstats::buildMain(out, model, titles);
+  CHECK(rstats::runOf(out, "NO DATE YET") != nullptr);
+  CHECK(rstats::runOf(out, "JOIN WI-FI TO SET IT") != nullptr);
+  CHECK(rstats::runOf(out, "THIS WEEK") == nullptr);
+  CHECK(rstats::runOf(out, "FINISHED IN 2026") == nullptr);
+  CHECK(titles.count == 0);
+  // Every line of it fits the panel at the fake ten pixels a character.
+  for (const auto& run : out.target.texts) {
+    CHECK(static_cast<int>(run.text.size()) * out.target.charW <= device().width - 2 * toybox::kMargin);
+  }
+}
+
+void testReadingStatsBooksPageThroughTheYear() {
+  const int perPage = rstatsui::booksPerPage(device());
+  CHECK(perPage >= 8);
+  CHECK(perPage < rstats::kBookCount);
+  Rendered first;
+  rstatsui::Titles page1;
+  rstatsui::BooksModel model;
+  model.year = 2026;
+  model.books = rstats::kBooks;
+  model.count = rstats::kBookCount;
+  model.pageLabel = "1/2";
+  rstats::buildBooks(first, model, page1);
+  CHECK(page1.count == perPage);
+  CHECK(drewText(first, "1/2"));
+  CHECK(rstats::runOf(first, "11 BOOKS") != nullptr);
+  CHECK(page1.slots[perPage - 1].box.bottom() <= device().height - toybox::kMargin);
+
+  Rendered second;
+  rstatsui::Titles page2;
+  model.first = perPage;
+  model.pageLabel = "2/2";
+  rstats::buildBooks(second, model, page2);
+  CHECK(page2.count == rstats::kBookCount - perPage);
+  CHECK(std::string(page2.slots[0].title) == rstats::kBooks[perPage].title);
+}
+
+// The title fitter, at the fake metric: lines within the box, never more than
+// it holds, broken at spaces in Latin and between characters in CJK.
+void testReadingStatsTitlesFitTheirBox() {
+  FakeTarget target;
+  target.lineH = 20;
+  const int16_t width = 200;  // twenty fake characters
+  const rstatsui::TitleLayout shortOne = rstatsui::layOutTitle(target, "Dune", width, 58);
+  CHECK(shortOne.lines == 1 && shortOne.text[0] == "Dune" && shortOne.whole);
+
+  const rstatsui::TitleLayout twoLines = rstatsui::layOutTitle(target, "The Left Hand of Darkness and More", width, 58);
+  CHECK(twoLines.lines == 2 && twoLines.whole);
+  CHECK(twoLines.text[0] == "The Left Hand of" && twoLines.text[1] == "Darkness and More");
+
+  // No space anywhere: CJK breaks between characters (3 bytes, 30 fake px each).
+  const std::string cjk =
+      "\xe6\xba\x90\xe6\xb0\x8f\xe7\x89\xa9\xe8\xaa\x9e\xe6\xba\x90\xe6\xb0\x8f\xe7\x89\xa9\xe8\xaa\x9e";
+  const rstatsui::TitleLayout broken = rstatsui::layOutTitle(target, cjk.c_str(), 180, 58);
+  CHECK(broken.lines == 2 && broken.whole);
+  // ...at the LARGEST cut. Breaking between characters is CJK's ordinary line
+  // break, not the smallest cut's last resort for a word too wide for its line;
+  // a fitter that saw one long word would only manage it at the smallest.
+  CHECK(broken.font == fui::FONT_SLOT_TITLE);
+  CHECK(broken.text[0] == "\xe6\xba\x90\xe6\xb0\x8f\xe7\x89\xa9\xe8\xaa\x9e\xe6\xba\x90\xe6\xb0\x8f");
+
+  // Past what the box can hold: the lines stay in it and the last says so.
+  std::string longest;
+  for (int i = 0; i < 40; ++i) longest += "word ";
+  const rstatsui::TitleLayout cut = rstatsui::layOutTitle(target, longest.c_str(), width, 58);
+  CHECK(!cut.whole);
+  CHECK(cut.lines * cut.lineHeight <= 58);
+  bool narrow = true;
+  for (int i = 0; i < cut.lines; ++i) {
+    narrow = narrow && target.measureText(cut.font, cut.text[i].c_str(), fui::TextStyle{}).width <= width;
+  }
+  CHECK(narrow);
+  CHECK(cut.text[cut.lines - 1].size() >= 3 &&
+        cut.text[cut.lines - 1].compare(cut.text[cut.lines - 1].size() - 3, 3, "...") == 0);
+
+  // And drawn, every line lands inside the box.
+  FakeTarget drawn;
+  const fui::Rect box = fui::makeRect(90, 400, width, 58);
+  rstatsui::drawTitle(drawn, box, twoLines);
+  CHECK(drawn.texts.size() == 2);
+  for (const auto& run : drawn.texts) {
+    CHECK(run.rect.y >= box.y && run.rect.bottom() <= box.bottom() && run.rect.x == box.x &&
+          run.rect.width == box.width);
+  }
+}
+
 int main() {
   notestest::aNoteAsleepIsReadOnlyAndTaller();
   wordletest::everyKeyIsWhereItIsDrawn();
@@ -15459,6 +15868,7 @@ int main() {
   testHnReaderTextStaysInItsRect();
   testHnNotice();
   testHnEveryNoticeCarriesAWayOff();
+  testToyboxScrollTrackEndsWithTheRows();
   testHnList();
   testHnEmptyFrontPageOffersAWayOnward();
   testHnEmptyStateStacksWithoutOverlap();
@@ -15528,6 +15938,7 @@ int main() {
   testBothSeatsWearTheirOwnFace();
   testStudyDeckLeadsWithTheCount();
   testStudyDeckBracketsSitOnTheMargin();
+  testStudyDeckBracketsClearTheWordsAboveThem();
   testStudyHeadlineIsTheHitTarget();
   testStudyDeckUnderAWrongClockSaysTheDateNotTheCount();
   testStudyDeckRowSwitchesOnlyWhenThereIsSomewhereToGo();
@@ -15738,9 +16149,19 @@ int main() {
     CHECK(noticeScreen.target.drew("UNSUPPORTED HARDWARE"));
     CHECK(noticeScreen.has(einkboyui::ActionDismissNotice));
   }
+  testReadingStatsMainSaysTheWeekTheStreakAndTheYear();
+  testReadingStatsThisWeekIsSolidAndLastWeekDithered();
+  testReadingStatsChartNumbersNeverCollide();
+  testReadingStatsDoorOpensTheYearAndNothingSitsOnIt();
+  testReadingStatsAShortYearHasNoDoor();
+  testReadingStatsFirstRunSaysWhatWillAppear();
+  testReadingStatsWithoutAClockShowsOnlyHowToSetIt();
+  testReadingStatsBooksPageThroughTheYear();
+  testReadingStatsTitlesFitTheirBox();
 
   std::printf("chrome probe: %d header renders measured, %d renders had no band\n", chromeScreensMeasured,
               chromeScreensSkipped);
+  std::printf("header row probe: %d headers had a back control beside a title\n", headerRowsMeasured);
   // The probe measuring nothing is a silent regression, not a pass. This number
   // only goes up as screens are added; if it collapses, the renders stopped
   // drawing chrome and the probe quietly stopped being a check.

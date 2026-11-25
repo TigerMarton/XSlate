@@ -55,7 +55,11 @@
     },
     sticky: {
       name: "Seeed reTerminal Sticky",
-      restart: "Unplug the USB cable and plug it back in.",
+      // The battery keeps the chip in the flasher stub through a replug, and
+      // the stub ignores the power button: only the reset pin restarts it.
+      restart:
+        "Press the reset button with a pin or paperclip: the small hole on the " +
+        "bottom, first on the left. The reader then starts CrossPlay.",
     },
   };
 
@@ -65,7 +69,10 @@
   // writing one over a working bootloader.
   var OFF_PARTITIONS = 0x8000;
   var OFF_APP = 0x10000;
-  var PARTITION_TABLE_SIZE = 0xc00;
+  // The table's whole sector, read off the device before every write: what
+  // CrossPoint's own web flasher reads (crosspoint-tools flasher.js) on the
+  // same boards before it touches them.
+  var PARTITION_TABLE_SIZE = 0x1000;
 
   var els = {};
   var state = { tag: null, device: "x4pro", busy: false };

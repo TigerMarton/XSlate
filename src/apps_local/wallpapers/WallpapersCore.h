@@ -189,8 +189,7 @@ std::string deleteConsequence(bool builtIn, bool isActive);
 //
 //   1. quick resume wins outright, either because the mode IS Quick Resume or
 //      because this is a timeout sleep and the timeout flag is on;
-//   2. TRANSPARENT_CUSTOM and COVER_TRANSPARENT draw /sleep-overlay.* (over
-//      the cover, for the second), never /sleep.bmp;
+//   2. TRANSPARENT_CUSTOM draws /sleep-overlay.*, never /sleep.bmp;
 //   3. CUSTOM draws /sleep.bmp;
 //   4. COVER_CUSTOM draws /sleep.bmp only when the sleep did not come from the
 //      reader (inside a book the cover wins);
@@ -210,6 +209,7 @@ enum SleepScreenMode : uint8_t {
   kSleepQuickResume = 6,
   kSleepTransparentCustom = 7,
   kSleepNote = 8,
+  // Upstream's (8 in CrossPoint; NOTE keeps 8 here because devices saved it).
   kSleepCoverTransparent = 9,
   kSleepModeCount = 10,
 };

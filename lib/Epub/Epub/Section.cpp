@@ -81,7 +81,9 @@ namespace {
 // v71: Focus split offsets follow the visual run order for RTL words.
 // v72: Make ruby rendering closer to how Chromium renders ruby by default.
 // v73: TrueType vector fonts load and advance .notdef for missing glyphs.
-constexpr uint8_t SECTION_FILE_VERSION = 73;
+// v74: TrueType advances defer rounding until pixel placement.
+// v75: Headings are not hyphenated.
+constexpr uint8_t SECTION_FILE_VERSION = 75;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects
@@ -516,9 +518,9 @@ bool Section::startBuild(const ReaderRenderSpec& requested, const std::function<
   if (!captureFootnotes_) ctx->parser->setCaptureFootnotes(false);
   ctx->parser->setTextSpacing(spec.characterSpacing, spec.wordSpacingPercent);
   ctx->parser->setParagraphIndentSpaces(spec.paragraphIndentSpaces);
-  // A standalone document carries no language of its own; English is the only
-  // pack there is today.
-  Hyphenator::setPreferredLanguage(standalone ? std::string("en") : epub->getLanguage());
+  // A standalone document carries no language of its own; its owner says
+  // which (the Wikipedia app, from its pack's manifest).
+  Hyphenator::setPreferredLanguage(standalone ? standaloneLanguage_ : epub->getLanguage());
   build_ = std::move(ctx);
 
   if (!build_->parser->beginParse()) {
