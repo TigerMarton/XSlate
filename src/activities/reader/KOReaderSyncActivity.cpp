@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 
 #include "DevMode.h"
 #include "Epub/Section.h"
@@ -30,6 +31,7 @@
 #include "util/PluginEvents.h"
 #include "util/PluginHttp.h"
 #include "util/PluginSync.h"
+#include "util/PluginSyncDecision.h"
 
 namespace fui = freeink::ui;
 
@@ -102,6 +104,14 @@ void KOReaderSyncActivity::saveProgressAndReturn(int spineIndex, int page) {
     }
     requestUpdate(true);
     return;
+  }
+  if (pluginSync) {
+    pluginsync::SyncBaseline updated;
+    updated.percentage = remoteProgress.percentage;
+    updated.spineIndex = spineIndex;
+    updated.remoteUpdatedMs = pluginRemoteUpdatedAtMs;
+    pluginsync::saveBaseline(epubPath, updated);
+    pluginevents::discardBookEvents(epubPath);
   }
   returnToReader();
 }
@@ -209,6 +219,7 @@ void KOReaderSyncActivity::performSync() {
 
     remoteProgress.percentage = rp.percentage;
     remoteProgress.progress = rp.location;
+    pluginRemoteUpdatedAtMs = rp.updatedAtMs;
 
     hasRemoteProgress = true;
     ensureEpubLoaded();
@@ -233,6 +244,8 @@ void KOReaderSyncActivity::performSync() {
         remotePosition.spineIndex = rp.spineHint;
         remotePosition.pageNumber = 0;
       }
+      pluginRemoteSpine =
+          (rp.spineHint >= 0 && rp.spineHint < epub->getSpineItemsCount()) ? rp.spineHint : remotePosition.spineIndex;
     }
   } else {
     const DocumentMatchMethod primaryMethod = KOREADER_STORE.getMatchMethod();
@@ -388,6 +401,50 @@ void KOReaderSyncActivity::performSync() {
     }
   }
 
+  if (pluginSync) {
+    const pluginsync::SyncBaseline baseline = pluginsync::loadBaseline(epubPath);
+    const auto verdict = pluginsync::decideManualPluginSync(localProgress.percentage, localPosition.spineIndex,
+                                                            remoteProgress.percentage, pluginRemoteSpine, false,
+                                                            pluginRemoteUpdatedAtMs, baseline, smartSyncEnabled());
+    LOG_DBG("PluginSync", "Decision: verdict=%d local=%.6f(sp=%d) remote=%.6f(sp=%d,ts=%llu) base=%.6f(sp=%d,ts=%llu)",
+            static_cast<int>(verdict), localProgress.percentage, localPosition.spineIndex, remoteProgress.percentage,
+            pluginRemoteSpine, static_cast<unsigned long long>(pluginRemoteUpdatedAtMs), baseline.percentage,
+            baseline.spineIndex, static_cast<unsigned long long>(baseline.remoteUpdatedMs));
+    switch (verdict) {
+      case pluginsync::ManualSyncVerdict::AlreadySynced: {
+        pluginsync::SyncBaseline synced{remoteProgress.percentage, pluginRemoteSpine, pluginRemoteUpdatedAtMs};
+        pluginsync::saveBaseline(epubPath, synced);
+        completeAlreadySynced();
+        return;
+      }
+      case pluginsync::ManualSyncVerdict::AutoApplyRemote:
+        saveProgressAndReturn(remotePosition.spineIndex, remotePosition.pageNumber);
+        return;
+      case pluginsync::ManualSyncVerdict::AutoUploadLocal:
+        performUpload();
+        return;
+      case pluginsync::ManualSyncVerdict::PromptConflict:
+        break;
+    }
+
+    {
+      RenderLock lock(*this);
+      state = SHOWING_RESULT;
+      const bool remoteBehindOrAtBase =
+          baseline.valid()
+              ? (std::fabs(remoteProgress.percentage - baseline.percentage) <= pluginsync::kSyncProgressEpsilon &&
+                 (baseline.remoteUpdatedMs == 0 || pluginRemoteUpdatedAtMs == 0 ||
+                  pluginRemoteUpdatedAtMs == baseline.remoteUpdatedMs))
+              : (remoteProgress.percentage <= pluginsync::kUnstartedThreshold);
+      const bool safeLocalAhead =
+          localProgress.percentage > remoteProgress.percentage + pluginsync::kSyncProgressEpsilon &&
+          remoteBehindOrAtBase;
+      selectedOption = safeLocalAhead ? 1 : 0;
+    }
+    requestUpdate(true);
+    return;
+  }
+
   const ProgressComparison comparison =
       compareProgress(localPosition, localProgress.percentage, remotePosition, remoteProgress.percentage);
   if (smartSyncEnabled()) {
@@ -432,6 +489,7 @@ void KOReaderSyncActivity::performUpload() {
     epub.reset();
     bool ok = false;
     std::string uploadErr;
+    pluginevents::discardBookEvents(epubPath);
     {
       WifiPowerSaveGuard psGuard;
       pluginevents::drain(&renderer);
@@ -449,6 +507,10 @@ void KOReaderSyncActivity::performUpload() {
       requestUpdate();
       return;
     }
+    pluginsync::SyncBaseline updated;
+    updated.percentage = localProgress.percentage;
+    updated.spineIndex = localPosition.spineIndex;
+    pluginsync::saveBaseline(epubPath, updated);
     {
       RenderLock lock(*this);
       state = UPLOAD_COMPLETE;

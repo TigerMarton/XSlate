@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 
 class GfxRenderer;
 
@@ -92,5 +93,10 @@ void emit(Event e, const Var* vars, size_t varCount);
 // non-null, a handler's "toast" template is shown via the standard popup after
 // its request succeeds.
 void drain(GfxRenderer* renderer, size_t maxEvents = 4);
+
+// Drops all queued outbox events referencing `bookPath` across every
+// subscribing plugin (e.g. after a manual pull/upload reconciles progress so
+// stale background events are not replayed on top).
+void discardBookEvents(const std::string& bookPath);
 
 }  // namespace pluginevents

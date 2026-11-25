@@ -85,6 +85,8 @@ class KOReaderSyncActivity final : public Activity, private UiAppHost {
   // of a KOReader server.
   bool pluginSync = false;
   std::string pluginSyncTitle;
+  uint64_t pluginRemoteUpdatedAtMs = 0;
+  int pluginRemoteSpine = -1;
 
   void beginWifiSync();
   void onWifiSelectionComplete(bool success);

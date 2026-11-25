@@ -130,18 +130,8 @@
   },
   "events": {
     "reader.session": {
-      "require_meta": "abs_item_id",
-      "request": {
-        "url": "{cfg.server_url}/api/me/progress/{meta.abs_item_id}",
-        "method": "PATCH",
-        "headers": {
-          "Authorization": "Bearer {token}",
-          "Content-Type": "application/json"
-        },
-        "body": "{\"ebookProgress\":{event.progress},\"isFinished\":{event.finished}}"
-      }
-    },
-    "sleep.enter": {
+      "connect": true,
+      "guard_sync": true,
       "require_meta": "abs_item_id",
       "request": {
         "url": "{cfg.server_url}/api/me/progress/{meta.abs_item_id}",
@@ -163,7 +153,8 @@
         "Authorization": "Bearer {token}"
       },
       "progress_path": "ebookProgress",
-      "location_path": "ebookLocation"
+      "location_path": "ebookLocation",
+      "updated_at_path": "lastUpdate"
     },
     "push": {
       "url": "{cfg.server_url}/api/me/progress/{meta.abs_item_id}",

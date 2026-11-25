@@ -8,6 +8,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <vector>
 
 #include "PluginHttp.h"
@@ -35,6 +36,7 @@ struct SyncManifest {
   pluginhttp::RequestSpec pullReq;
   std::string pullProgressPath;
   std::string pullLocationPath;
+  std::string pullUpdatedAtPath;
   bool pullScale100 = false;
 
   pluginhttp::RequestSpec pushReq;
@@ -84,6 +86,7 @@ bool loadSyncManifest(const std::string& manifestPath, SyncManifest& out) {
   pluginhttp::readRequest(sync["pull"], "GET", out.pullReq);
   out.pullProgressPath = sync["pull"]["progress_path"] | "progress";
   out.pullLocationPath = sync["pull"]["location_path"] | "";
+  out.pullUpdatedAtPath = sync["pull"]["updated_at_path"] | "";
   out.pullScale100 = (sync["pull"]["progress_scale"] | 1) == 100;
 
   pluginhttp::readRequest(sync["push"], "PATCH", out.pushReq);
@@ -168,6 +171,40 @@ bool readFloatVariant(JsonVariantConst v, float& out) {
     const float parsed = std::strtof(s, &end);
     if (end != s) {
       out = parsed;
+      return true;
+    }
+  }
+  return false;
+}
+
+bool readUint64Variant(JsonVariantConst v, uint64_t& out) {
+  if (v.is<uint64_t>()) {
+    out = v.as<uint64_t>();
+    return true;
+  }
+  if (v.is<int64_t>()) {
+    const int64_t val = v.as<int64_t>();
+    if (val >= 0) {
+      out = static_cast<uint64_t>(val);
+      return true;
+    }
+    return false;
+  }
+  if (v.is<double>()) {
+    const double val = v.as<double>();
+    if (val >= 0.0) {
+      out = static_cast<uint64_t>(val);
+      return true;
+    }
+    return false;
+  }
+  if (v.is<const char*>()) {
+    const char* s = v.as<const char*>();
+    if (!s || s[0] == '\0') return false;
+    char* end = nullptr;
+    const unsigned long long parsed = std::strtoull(s, &end, 10);
+    if (end != s) {
+      out = static_cast<uint64_t>(parsed);
       return true;
     }
   }
@@ -262,6 +299,12 @@ bool pullProgress(const std::string& bookPath, RemoteProgress& out, std::string&
         pluginhttp::variantToString(pluginhttp::resolvePath(doc.as<JsonVariantConst>(), mf.pullLocationPath));
     out.spineHint = parseSpineFromCfi(out.location);
   }
+  if (!mf.pullUpdatedAtPath.empty()) {
+    uint64_t ts = 0;
+    if (readUint64Variant(pluginhttp::resolvePath(doc.as<JsonVariantConst>(), mf.pullUpdatedAtPath), ts)) {
+      out.updatedAtMs = ts;
+    }
+  }
   return true;
 }
 
@@ -309,6 +352,33 @@ bool pushProgress(const std::string& bookPath, float progressFrac, const std::st
     return false;
   }
   return true;
+}
+
+std::string cacheDirForBook(const std::string& bookPath) {
+  if (bookPath.empty()) return "";
+  return "/.crosspoint/epub_" + std::to_string(std::hash<std::string>{}(bookPath));
+}
+
+SyncBaseline loadBaseline(const std::string& bookPath) {
+  SyncBaseline baseline;
+  const std::string dir = cacheDirForBook(bookPath);
+  if (dir.empty()) return baseline;
+  const std::string path = dir + "/plugin_sync.cfg";
+  if (!Storage.exists(path.c_str())) return baseline;
+  std::string raw;
+  if (!Storage.readFileToString(kTag, path, 512, raw)) return baseline;
+  parseBaseline(raw.c_str(), baseline);
+  return baseline;
+}
+
+bool saveBaseline(const std::string& bookPath, const SyncBaseline& baseline) {
+  if (!baseline.valid()) return false;
+  const std::string dir = cacheDirForBook(bookPath);
+  if (dir.empty()) return false;
+  Storage.mkdir("/.crosspoint");
+  Storage.mkdir(dir.c_str());
+  const std::string path = dir + "/plugin_sync.cfg";
+  return Storage.writeFile(path.c_str(), String(formatBaseline(baseline).c_str()));
 }
 
 }  // namespace pluginsync

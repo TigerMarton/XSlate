@@ -16,6 +16,8 @@
 
 #include "PluginHttp.h"
 #include "PluginLocations.h"
+#include "PluginSync.h"
+#include "PluginSyncDecision.h"
 #include "components/UITheme.h"
 #include "network/ProtectedPaths.h"
 
@@ -261,6 +263,7 @@ struct DrainManifest {
     // "download" variant: the response streams to `dest` on SD (e.g. a fresh
     // sleep image) instead of being read as an acknowledgement.
     std::string dest;
+    bool guardSync = false;
     bool isDownload() const { return !dest.empty(); }
   };
   std::vector<Handler> handlers;
@@ -305,9 +308,34 @@ bool loadDrainManifest(const Subscriber& sub, DrainManifest& out) {
       pluginhttp::readRequest(kv.value()["request"], "POST", h.req);
     }
     h.toast = kv.value()["toast"] | "";
+    h.guardSync = kv.value()["guard_sync"] | false;
     if (!h.req.url.empty()) out.handlers.push_back(std::move(h));
   }
   return true;
+}
+
+bool extractProgressFrac(JsonVariantConst vars, float& progressFrac, bool& finished) {
+  progressFrac = -1.0f;
+  finished = false;
+  if (!vars["end_progress_bp"].isNull()) {
+    const int bp = atoi(pluginhttp::variantToString(vars["end_progress_bp"]).c_str());
+    progressFrac = std::clamp(static_cast<float>(bp) / 10000.0f, 0.0f, 1.0f);
+    finished = bp >= 10000;
+    return true;
+  }
+  if (!vars["end_percent"].isNull()) {
+    const int pct = atoi(pluginhttp::variantToString(vars["end_percent"]).c_str());
+    progressFrac = std::clamp(static_cast<float>(pct) / 100.0f, 0.0f, 1.0f);
+    finished = pct >= 100;
+    return true;
+  }
+  if (!vars["percent"].isNull()) {
+    const int pct = atoi(pluginhttp::variantToString(vars["percent"]).c_str());
+    progressFrac = std::clamp(static_cast<float>(pct) / 100.0f, 0.0f, 1.0f);
+    finished = pct >= 100;
+    return true;
+  }
+  return false;
 }
 
 // {token}, {cfg.*}, {meta.*}, and {event.*} from the queued line's vars
@@ -327,20 +355,7 @@ std::string drainSubstituted(std::string tpl, const std::string& token, const pl
   // end_progress_bp (basis points, 0..10000) or end_percent / percent (0..100).
   float progressFrac = -1.0f;
   bool finished = false;
-  if (!vars["end_progress_bp"].isNull()) {
-    const int bp = atoi(pluginhttp::variantToString(vars["end_progress_bp"]).c_str());
-    progressFrac = std::clamp(static_cast<float>(bp) / 10000.0f, 0.0f, 1.0f);
-    finished = bp >= 10000;
-  } else if (!vars["end_percent"].isNull()) {
-    const int pct = atoi(pluginhttp::variantToString(vars["end_percent"]).c_str());
-    progressFrac = std::clamp(static_cast<float>(pct) / 100.0f, 0.0f, 1.0f);
-    finished = pct >= 100;
-  } else if (!vars["percent"].isNull()) {
-    const int pct = atoi(pluginhttp::variantToString(vars["percent"]).c_str());
-    progressFrac = std::clamp(static_cast<float>(pct) / 100.0f, 0.0f, 1.0f);
-    finished = pct >= 100;
-  }
-  if (progressFrac >= 0.0f) {
+  if (extractProgressFrac(vars, progressFrac, finished)) {
     char progBuf[16];
     snprintf(progBuf, sizeof(progBuf), "%.4f", static_cast<double>(progressFrac));
     pluginhttp::substituteAll(tpl, "{event.progress}", progBuf);
@@ -385,6 +400,31 @@ bool deliverLine(const DrainManifest& mf, const std::string& lineText, std::stri
   if (book[0] != '\0') {
     pluginhttp::loadConfigFile(std::string(book) + ".meta.json", meta);
     for (auto& kv : meta) kv.first = "{meta." + kv.first + "}";
+  }
+
+  float endFrac = -1.0f;
+  bool endFinished = false;
+  const bool hasEndFrac = extractProgressFrac(vars, endFrac, endFinished);
+  if (handler->guardSync && book[0] != '\0' && hasEndFrac && pluginsync::hasSyncForBook(book)) {
+    pluginsync::RemoteProgress rp;
+    std::string pullErr;
+    if (!pluginsync::pullProgress(book, rp, pullErr)) {
+      LOG_DBG("PEVT", "guard_sync pull failed for %s: %s", book, pullErr.c_str());
+      return false;
+    }
+    float startFrac = -1.0f;
+    if (!vars["start_progress_bp"].isNull()) {
+      const int bp = atoi(pluginhttp::variantToString(vars["start_progress_bp"]).c_str());
+      startFrac = std::clamp(static_cast<float>(bp) / 10000.0f, 0.0f, 1.0f);
+    }
+    const pluginsync::SyncBaseline baseline = pluginsync::loadBaseline(book);
+    const auto verdict =
+        pluginsync::decideOutboxPush(startFrac, endFrac, rp.notFound, rp.percentage, rp.updatedAtMs, baseline);
+    if (verdict != pluginsync::OutboxPushVerdict::Push) {
+      LOG_INF("PEVT", "guard_sync skipped push for %s (verdict=%d local=%.4f remote=%.4f)", book,
+              static_cast<int>(verdict), static_cast<double>(endFrac), static_cast<double>(rp.percentage));
+      return true;
+    }
   }
 
   const auto run = [&](const std::string& tok) {
@@ -464,6 +504,12 @@ bool deliverLine(const DrainManifest& mf, const std::string& lineText, std::stri
   }
   if (status < 200 || status >= 300) return false;
 
+  if (handler->guardSync && book[0] != '\0' && hasEndFrac) {
+    pluginsync::SyncBaseline updated;
+    updated.percentage = endFrac;
+    pluginsync::saveBaseline(book, updated);
+  }
+
   if (renderer && !handler->toast.empty()) {
     GUI.drawPopup(*renderer, drainSubstituted(handler->toast, token, config, meta, vars, ts, id).c_str());
   }
@@ -529,6 +575,49 @@ void drain(GfxRenderer* renderer, const size_t maxEvents) {
       }
     }
     LOG_DBG("PEVT", "%s: drained (stalled=%d)", sub.name, stalled);
+  }
+}
+
+void discardBookEvents(const std::string& bookPath) {
+  if (bookPath.empty()) return;
+  for (const auto& sub : subscribers) {
+    if (sub.name[0] == '\0') continue;
+    const std::string path = outboxPath(sub);
+    if (!Storage.exists(path.c_str())) continue;
+
+    std::string raw;
+    if (!Storage.readFileToString("PEVT", path, MAX_OUTBOX_BYTES + MAX_EVENT_LINE, raw)) continue;
+
+    std::string kept;
+    kept.reserve(raw.size());
+    bool changed = false;
+    size_t pos = 0;
+    while (pos < raw.size()) {
+      size_t nl = raw.find('\n', pos);
+      if (nl == std::string::npos) nl = raw.size();
+      const std::string line = raw.substr(pos, nl - pos);
+      pos = nl + 1;
+      if (line.empty()) continue;
+
+      bool matchesBook = false;
+      JsonDocument doc;
+      if (deserializeJson(doc, line) == DeserializationError::Ok) {
+        const char* book = eventBook(doc["vars"]);
+        matchesBook = (book[0] != '\0' && bookPath == book);
+      }
+      if (matchesBook) {
+        changed = true;
+      } else {
+        kept += line;
+        kept += '\n';
+      }
+    }
+    if (!changed) continue;
+    if (kept.empty()) {
+      Storage.remove(path.c_str());
+    } else if (!Storage.writeFile(path.c_str(), String(kept.c_str()))) {
+      LOG_ERR("PEVT", "%s: discardBookEvents rewrite failed", sub.name);
+    }
   }
 }
 
