@@ -69,6 +69,9 @@ If you'd like to add your name to this list, please open a PR adding yourself an
 ## Polish
 - [marczykm](https://github.com/marczykm)
 
+## Lithuanian
+- [aurimasrim](https://github.com/aurimasrim)
+
 ## Some strings cannot wrap, and have a hard pixel budget
 
 A number of screens draw a string through `renderer.drawCenteredText`, which
