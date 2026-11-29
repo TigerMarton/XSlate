@@ -1,8 +1,4 @@
-"""Intern byte-identical built-in font tables without changing the source faces.
-
-Only immutable metadata tables are eligible. Glyph and bitmap arrays, font
-descriptors, font IDs and downloadable .cpfont records remain untouched.
-"""
+"""Share immutable built-in font tables and compact their glyph records."""
 
 import argparse
 import hashlib
@@ -23,6 +19,38 @@ FACE_INCLUDE = re.compile(r"^#include <builtinFonts/(\w+\.h)>$", re.MULTILINE)
 COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.DOTALL)
 
 
+GLYPHS = re.compile(r"^static const EpdGlyph (\w+Glyphs)\[\] = \{\n(.*?)^\};", re.M | re.S)
+GLYPH_ROW = re.compile(r"\s*\{\s*(-?\d+(?:,\s*-?\d+){6})\s*\},\s*(?://[^\n]*)?")
+DESCRIPTOR = re.compile(r"^(static (?:constexpr|const) EpdFontData \w+ = )\{\n(.*?)^\};", re.M | re.S)
+
+
+def compact_glyphs(name, face):
+    glyphs = GLYPHS.search(face)
+    if not glyphs:
+        return face
+    descriptor = DESCRIPTOR.search(face)
+    fields = [field.strip() for field in COMMENT.sub("", descriptor[2]).split(",")] if descriptor else []
+    if len(fields) < 8 or fields[1] != glyphs[1] or fields[7] not in ("true", "false"):
+        raise ValueError(f"{name}: unrecognized built-in font descriptor")
+    per_byte = 4 if fields[7] == "true" else 8
+    rows = []
+    for line in glyphs[2].splitlines():
+        match = GLYPH_ROW.fullmatch(line)
+        if not match:
+            raise ValueError(f"{name}: invalid glyph record: {line}")
+        w, h, advance, left, top, length, offset = map(int, match[1].split(","))
+        if not (0 <= w <= 255 and 0 <= h <= 255 and 0 <= advance <= 65535
+                and -128 <= left <= 127 and -128 <= top <= 127 and 0 <= offset <= 65535
+                and length == (w * h + per_byte - 1) // per_byte):
+            # Future larger faces can still use the original full-width representation.
+            return face
+        rows.append(f"    {{ {w}, {h}, {advance}, {left}, {top}, {offset} }},")
+    compact = f"static const EpdBuiltinGlyph {glyphs[1]}[] = {{\n" + "\n".join(rows) + "\n};"
+    fields_text = descriptor[2].replace(glyphs[1] + ",", "nullptr,", 1)
+    wrapped = f"{descriptor[1]}withBuiltinGlyphs({{\n{fields_text}}}, {glyphs[1]});"
+    return face.replace(glyphs[0], compact).replace(descriptor[0], wrapped)
+
+
 def write_changed(path, text):
     if not path.exists() or path.read_text(encoding="utf-8") != text:
         with tempfile.NamedTemporaryFile(
@@ -39,10 +67,10 @@ def write_changed(path, text):
 
 def generate(source, output):
     """Generate a profile-local aggregate and return the number of shared tables."""
-    manifest = (source / "all_faces.h").read_text(encoding="utf-8")
+    manifest = (source / "all.h").read_text(encoding="utf-8")
     names = FACE_INCLUDE.findall(manifest)
     if not names:
-        raise ValueError("no built-in font faces in all_faces.h")
+        raise ValueError("no built-in font faces in all.h")
     faces = {name: (source / name).read_text(encoding="utf-8") for name in names}
     tables = {}
     keys = {}
@@ -83,10 +111,8 @@ def generate(source, output):
                 return match[0]
             return f"static constexpr auto& {symbol} = builtin_font_tables::{shared_symbol};"
 
-        write_changed(output / name, TABLE.sub(replace, face))
+        write_changed(output / name, compact_glyphs(name, TABLE.sub(replace, face)))
 
-    # Preserve the manifest's existing scalable/bitmap profile gate. Both
-    # common declarations and transformed faces stay private to this include.
     manifest = FACE_INCLUDE.sub(r'#include "\1"', manifest)
     write_changed(
         output / "BuiltinFontsShared.generated.h",
@@ -106,10 +132,7 @@ except NameError:
         args = parser.parse_args()
         print(f"Shared {generate(args.source, args.output)} built-in font tables")
 else:
-    if (env.GetProjectOption("custom_firmware_device_type", "") == "x3-x4"
-            or env.GetProjectOption("board_build.mcu", "") == "esp32s3"):
-        source = Path(env.subst("$PROJECT_DIR")) / "lib/EpdFont/builtinFonts"
-        output = Path(env.subst("$BUILD_DIR")) / "crossink_builtin_fonts"
-        count = generate(source, output)
-        env.Append(CPPPATH=[str(output)], CPPDEFINES=["CROSSINK_SHARED_BUILTIN_FONT_TABLES"])
-        print(f"Shared {count} built-in font tables")
+    source = Path(env.subst("$PROJECT_DIR")) / "lib/EpdFont/builtinFonts"
+    output = Path(env.subst("$BUILD_DIR")) / "builtin_fonts"
+    generate(source, output)
+    env.Append(CPPPATH=[str(output)], CPPDEFINES=["CROSSPOINT_PACKED_BUILTIN_FONTS"])

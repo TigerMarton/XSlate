@@ -106,6 +106,7 @@ bool FontDecompressor::decompressGroup(const EpdFontData* fontData, uint16_t gro
 uint32_t FontDecompressor::getAlignedOffset(const EpdFontData* fontData, uint16_t groupIndex, uint32_t glyphIndex) {
   uint32_t offset = 0;
 
+  EpdGlyph scratch;
   auto accumGlyph = [&](const EpdGlyph& g) {
     if (g.width > 0 && g.height > 0) {
       offset += ((g.width + 3) / 4) * g.height;
@@ -116,14 +117,14 @@ uint32_t FontDecompressor::getAlignedOffset(const EpdFontData* fontData, uint16_
     // Frequency-grouped: scan glyphs before glyphIndex that belong to this group
     for (uint32_t i = 0; i < glyphIndex; i++) {
       if (fontData->glyphToGroup[i] == groupIndex) {
-        accumGlyph(fontData->glyph[i]);
+        accumGlyph(fontData->glyphAt(i, scratch));
       }
     }
   } else {
     // Contiguous-group: sum aligned sizes of preceding glyphs in the group
     const EpdFontGroup& group = fontData->groups[groupIndex];
     for (uint32_t i = group.firstGlyphIndex; i < glyphIndex; i++) {
-      accumGlyph(fontData->glyph[i]);
+      accumGlyph(fontData->glyphAt(i, scratch));
     }
   }
 
@@ -346,6 +347,7 @@ int FontDecompressor::prewarmCache(const EpdFontData* fontData, const char* utf8
   if (glyphCount == 0) return 0;
 
   // Step 2: Compute total buffer size and collect unique groups
+  EpdGlyph scratch;
   uint32_t totalBytes = 0;
   // Both stack arrays here and the cap that gates them are sized from
   // MAX_PAGE_GROUPS, so they cannot drift apart the way three hand-written
@@ -364,7 +366,7 @@ int FontDecompressor::prewarmCache(const EpdFontData* fontData, const char* utf8
     // entry for it in step 3, and writeOffset only advances for glyphs actually
     // extracted, so the few unused bytes are harmless -- whereas sizing the
     // buffer smaller than the entries it serves would not be.
-    totalBytes += fontData->glyph[neededGlyphs[i]].dataLength;
+    totalBytes += fontData->glyphAt(neededGlyphs[i], scratch).dataLength;
     uint16_t gi = getGroupIndex(fontData, neededGlyphs[i]);
 
     // getGroupIndex() promises a valid index or exactly groupCount, never more.
@@ -473,7 +475,7 @@ int FontDecompressor::prewarmCache(const EpdFontData* fontData, const char* utf8
       }
       if (gpPos == groupCount) continue;  // not a needed group
 
-      const EpdGlyph& glyph = fontData->glyph[i];
+      const EpdGlyph& glyph = fontData->glyphAt(i, scratch);
 
       // Binary search in sorted slot.glyphs to find if glyph i is needed
       int left = 0, right = (int)slot.glyphCount - 1;
@@ -500,7 +502,7 @@ int FontDecompressor::prewarmCache(const EpdFontData* fontData, const char* utf8
       uint32_t alignedOff = 0;
       for (uint16_t j = 0; j < group.glyphCount; j++) {
         const uint32_t glyphI = group.firstGlyphIndex + j;
-        const EpdGlyph& glyph = fontData->glyph[glyphI];
+        const EpdGlyph& glyph = fontData->glyphAt(glyphI, scratch);
 
         int left = 0, right = (int)slot.glyphCount - 1;
         while (left <= right) {
@@ -552,7 +554,7 @@ int FontDecompressor::prewarmCache(const EpdFontData* fontData, const char* utf8
       if (slot.glyphs[i].bufferOffset != UINT32_MAX) continue;  // already extracted
       if (getGroupIndex(fontData, slot.glyphs[i].glyphIndex) != groupIdx) continue;
 
-      const EpdGlyph& glyph = fontData->glyph[slot.glyphs[i].glyphIndex];
+      const EpdGlyph& glyph = fontData->glyphAt(slot.glyphs[i].glyphIndex, scratch);
       compactSingleGlyph(&tempBuf[slot.glyphs[i].alignedOffset], &slot.buffer[writeOffset], glyph.width, glyph.height);
       slot.glyphs[i].bufferOffset = writeOffset;
       writeOffset += glyph.dataLength;
