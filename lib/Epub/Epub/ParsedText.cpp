@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "CjkBreaks.h"
+#include "FocusReading.h"
 #include "TokenBoundary.h"
 #include "hyphenation/HyphenationCommon.h"
 #include "hyphenation/Hyphenator.h"
@@ -638,10 +639,7 @@ void ParsedText::addWord(std::string word, const EpdFontFamily::Style fontStyle,
         charCount++;
       }
 
-      // Target 45% for 1-bold at 4 chars and 3-bold at 7 chars with floor truncation
-      constexpr size_t FOCUS_READING_PERCENT = 45;
-      size_t targetBoldChars = (charCount * FOCUS_READING_PERCENT) / 100;
-      targetBoldChars = std::clamp<size_t>(targetBoldChars, 1, 9);
+      const size_t targetBoldChars = FocusReading::boldPrefixLength(charCount);
 
       if (targetBoldChars >= charCount) {
         // Whole segment is bold - no suffix split needed

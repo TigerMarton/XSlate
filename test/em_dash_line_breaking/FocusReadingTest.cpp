@@ -1,3 +1,4 @@
+#include <Epub/FocusReading.h>
 #include <Epub/ParsedText.h>
 #include <Epub/blocks/TextBlock.h>
 #include <GfxRenderer.h>
@@ -52,4 +53,18 @@ TEST(FocusReading, PreservesLetterOrderAndRunPlacement) {
       }
     }
   }
+}
+
+TEST(FocusReading, BoldPrefixLengthsMatchWordLengthCurve) {
+  EXPECT_EQ(FocusReading::boldPrefixLength(0), 0u);
+  EXPECT_EQ(FocusReading::boldPrefixLength(1), 1u);
+  EXPECT_EQ(FocusReading::boldPrefixLength(2), 1u);
+  EXPECT_EQ(FocusReading::boldPrefixLength(3), 1u);
+  EXPECT_EQ(FocusReading::boldPrefixLength(4), 2u);
+  EXPECT_EQ(FocusReading::boldPrefixLength(5), 3u);
+  EXPECT_EQ(FocusReading::boldPrefixLength(6), 3u);
+  EXPECT_EQ(FocusReading::boldPrefixLength(7), 4u);
+  EXPECT_EQ(FocusReading::boldPrefixLength(16), 8u);
+  EXPECT_EQ(FocusReading::boldPrefixLength(17), 9u);
+  EXPECT_EQ(FocusReading::boldPrefixLength(20), 9u);
 }
