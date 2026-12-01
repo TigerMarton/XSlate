@@ -22,6 +22,7 @@
 #include <SecureHttpClient.h>
 #include <Utf8.h>
 #include <Util.h>
+#include <VectorFontSupport.h>
 #include <WiFi.h>
 #include <WolfsslCrypto.h>
 #include <base64.h>
@@ -983,6 +984,8 @@ void CrossPointWebServer::handleStatus() const {
     doc["totalPsram"] = psram.totalBytes;
   }
   doc["uptime"] = millis() / 1000;
+  // Tells the EPUB optimizer to keep the book's TTF/OTF fonts (BookFontSystem).
+  doc["embeddedFonts"] = CROSSPOINT_VECTOR_FONTS != 0;
   // ?plugin=<name> adds a stable device ID for that plugin: sha256(secret ||
   // name). Not reversible to any hardware ID, and different per plugin.
   String plugin = server->arg("plugin");
