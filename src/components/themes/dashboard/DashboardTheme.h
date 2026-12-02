@@ -88,6 +88,6 @@ class DashboardTheme : public BaseTheme {
                       int rowHeight = -1) const override;
   void drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std::vector<RecentBook>& recentBooks,
                            const int selectorIndex, bool& coverRendered, bool& coverBufferStored, bool& bufferRestored,
-                           std::function<bool()> storeCoverBuffer) const override;
+                           std::function<bool()> storeCoverBuffer, int progress) const override;
   bool showsFileIcons() const override { return true; }
 };

@@ -41,7 +41,7 @@ void DashboardTheme::drawButtonMenu(GfxRenderer& renderer, Rect rect, int button
 void DashboardTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std::vector<RecentBook>& recentBooks,
                                         const int /*selectorIndex*/, bool& /*coverRendered*/,
                                         bool& /*coverBufferStored*/, bool& /*bufferRestored*/,
-                                        std::function<bool()> /*storeCoverBuffer*/) const {
+                                        std::function<bool()> /*storeCoverBuffer*/, int /*progress*/) const {
   const int sidePadding = DashboardMetrics::values.contentSidePadding;
   const int cardX = rect.x + sidePadding;
   const int cardW = rect.width - sidePadding * 2;
