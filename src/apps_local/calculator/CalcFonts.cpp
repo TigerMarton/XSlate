@@ -97,9 +97,9 @@ Metrics metricsFor(const int fontId) {
   metrics.lineHeight = data->advanceY;
   // '8' rather than 'H': the number cuts carry no letters at all, and a digit is
   // the flat-topped shape a display actually aligns to.
-  const EpdGlyph* glyph = family->getGlyph('8');
-  if (glyph == nullptr) glyph = family->getGlyph('H');
-  if (glyph != nullptr) {
+  std::optional<EpdGlyph> glyph = family->getGlyph('8');
+  if (!glyph) glyph = family->getGlyph('H');
+  if (glyph) {
     metrics.capTop = glyph->top;
     metrics.capHeight = glyph->height;
   }
