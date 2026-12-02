@@ -42,7 +42,6 @@ class ConfirmationTranslationsTest(unittest.TestCase):
         for filename, key in (
             ("src/activities/home/FileBrowserActivity.cpp", "STR_DELETE_ITEM_CONFIRM"),
             ("src/activities/library/LibraryListActivity.cpp", "STR_DELETE_ITEM_CONFIRM"),
-            ("src/activities/util/BmpViewerActivity.cpp", "STR_SET_SLEEP_COVER_CONFIRM"),
         ):
             with self.subTest(filename=filename):
                 text = (ROOT / filename).read_text()
@@ -53,6 +52,9 @@ class ConfirmationTranslationsTest(unittest.TestCase):
                 )
                 self.assertNotIn('tr(STR_DELETE) + std::string("? ")', text)
                 self.assertNotIn('tr(STR_SET_SLEEP_COVER) + std::string("?")', text)
+        bmp_text = (ROOT / "src/activities/util/BmpViewerActivity.cpp").read_text()
+        self.assertIn("optionPopup.show(StrId::STR_SET_SLEEP_COVER,", " ".join(bmp_text.split()))
+        self.assertNotIn('tr(STR_SET_SLEEP_COVER) + std::string("?")', bmp_text)
 
 
 if __name__ == "__main__":

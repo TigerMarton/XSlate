@@ -47,7 +47,7 @@ int main() {
     int& order;
     bool images = false;
     bool hasImages() const { return images; }
-    void render(GfxRenderer&, int, int, int) { assert(++order == 2); }
+    void render(GfxRenderer&, int, int, int, bool = false) { assert(++order == 2); }
     void renderImages(GfxRenderer&, int, int, int) { assert(++order == 2); }
   };
   auto page = std::make_unique<Page>(order);
@@ -67,7 +67,7 @@ int main() {
   grayPlanes = false;
   assert(!usePairedPass());
   const int fontId = 0, orientedMarginTop = 0, orientedMarginLeft = 0;
-  const bool absoluteImageGrayscale = false;
+  const bool absoluteImageGrayscale = false, guideDots = false;
   bool needsTextGrayscale = true;
   auto drawClippingHighlights = [&](Page&, int, int, int) { assert(++order == 1); };
   auto renderStatusBar = [&] { assert(++order == 3); };

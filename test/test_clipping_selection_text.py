@@ -239,31 +239,42 @@ void Page::render(Renderer& renderer, int font, int x, int y) const {
     if (line->getTag() == TAG_PageLine) line->block.render(renderer, font, x + line->xPos, y + line->yPos);
 }
 struct HalDisplay { static constexpr int FAST_REFRESH = 0; };
-enum { STR_BACK, STR_SELECT, STR_LOOKUP, STR_DONE, STR_DIR_LEFT, STR_DIR_RIGHT };
-#define tr(x) x
+enum StrToken { STR_BACK, STR_SELECT, STR_LOOKUP, STR_DONE, STR_ASK_AI, STR_DIR_LEFT, STR_DIR_RIGHT };
+static constexpr const char* kStrTokens[] = {"0", "1", "2", "3", "4", "5", "6"};
+#define tr(x) kStrTokens[x]
 struct Theme {
   static Theme& getInstance() { static Theme theme; return theme; }
   Rect getScreenSafeArea(const Renderer&, bool, bool) const { return {0,0,1000,1000}; }
   int hints = 0;
   int confirmLabel = -1;
-  void drawButtonHints(Renderer&, int, int confirm, int, int) { ++hints; confirmLabel = confirm; }
+  void drawButtonHints(Renderer&, const char*, const char* confirm, const char*, const char*) {
+    ++hints;
+    confirmLabel = confirm[0] - '0';
+  }
   void drawSelectionHandle(const Renderer&, Rect, bool) const {}
   void drawSelectionActions(const Renderer&, Rect, int = 3, int = 0) const {}
 } GUI;
 using UITheme = Theme;
 struct Input {
   bool hasTouch() const { return false; }
-  struct Labels { int btn1,btn2,btn3,btn4; };
-  Labels mapLabels(int a,int b,int c,int d) const { return {a,b,c,d}; }
+  struct Labels { const char* btn1; const char* btn2; const char* btn3; const char* btn4; };
+  Labels mapLabels(const char* a, const char* b, const char* c, const char* d) const { return {a, b, c, d}; }
 };
 using GfxRenderer = Renderer;
 using TextBlock = Block;
 struct BoardConfig { static bool isEegoA4() { return false; } };
 unsigned long millis() { return 0; }
+struct BookSettings {
+  bool enabled = false;
+  const char* effectiveSdFontFamilyName() const { return ""; }
+  uint8_t effectiveFontPointSize() const { return 14; }
+  uint8_t effectiveScreenMargin() const { return 0; }
+};
 struct Settings {
   int screenMargin = 0;
   int getReaderFontId() const { return 0; }
-  ReaderRenderSpec readerRenderSpec(int width, int height) const {
+  int getReaderFontIdFor(const char*, uint8_t) const { return 0; }
+  ReaderRenderSpec readerRenderSpec(int width, int height, const BookSettings* = nullptr) const {
     ReaderRenderSpec spec;
     spec.viewportWidth = width;
     spec.viewportHeight = height;
@@ -292,9 +303,10 @@ struct ClipSelectionActivity {
 """ + word_box + action_helpers + r"""
   std::unique_ptr<WordBox[]> words = makeUniqueNoThrow<WordBox[]>(240);
   static constexpr size_t MAX_SELECTABLE_WORDS = 240;
-  enum class Mode { Clip, Lookup, DefinitionLookup };
+  enum class Mode { Clip, Lookup, DefinitionLookup, Companion };
   Mode mode = Mode::Clip;
   bool lookupAvailable = true;
+  bool companionAvailable = false;
   Renderer renderer;
   Input mappedInput;
   std::vector<std::unique_ptr<Page>> pages;
@@ -307,6 +319,7 @@ struct ClipSelectionActivity {
   int selected = 0, rangeStart = -1, currentPageOffset = 0;
   bool touchDragSelecting = false;
   bool isLookup() const { return mode != Mode::Clip; }
+  bool isCompanion() const { return mode == Mode::Companion; }
   struct Popup { bool isActive() const { return false; } } actionPopup;
   int lastRenderedPageOffset = 0, lastRenderedSelected = 0, lastRenderedRangeStart = -1;
   int lastRenderedTextOffset = 0, lastRenderedTextXOffset = 0;
@@ -327,6 +340,7 @@ struct EpubReaderActivity {
   explicit EpubReaderActivity(Renderer& renderer) : renderer(renderer) {}
   struct Section { int currentPage = 0, pageCount = 1; } sectionData;
   Section* section = &sectionData;
+  BookSettings bookSettings;
   int currentSpineIndex = 0, buildViewportWidth = 480, buildViewportHeight = 800;
   int clippingAtPoint(const Page&, int, int) const;
   bool drawClippingHighlights(const Page&, int, int, int) const;
