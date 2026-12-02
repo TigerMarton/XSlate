@@ -76,6 +76,11 @@ class TtfEpdFont {
 
   EpdFontFamily family() const;
 
+  // Identifies the configured sources' content: each file's size and sfnt
+  // table directory, whose table checksums, offsets and lengths font tools
+  // rewrite when a table changes (renumbered glyphs included).
+  uint32_t contentKey() const;
+
   // Per-scope reset (mirrors SdCardFont::clearCache): retains resident glyph
   // data across PrewarmScopes so build() faults only missing glyphs against
   // f.cps and serves page turns from idle-prewarmed glyphs with zero FreeType
@@ -165,6 +170,8 @@ class TtfEpdFont {
   static const uint8_t* bitmapThunk(void* ctx, const EpdGlyph* glyph);
   static bool coverageThunk(void* ctx, uint32_t codepoint);
   static int8_t kernThunk(void* ctx, uint32_t leftCp, uint32_t rightCp);
+  static bool readSource(const Source& src, uint32_t offset, uint8_t* buffer, uint32_t count);
+  static bool readSfntHeader(const Source& src, uint32_t* base, uint8_t (&header)[12]);
 
   void resolveFaces();             // map the 4 faces onto the configured sources
   void initFace(Face& f);          // lazy: create the FT face on first use

@@ -8,8 +8,17 @@
 #include <esp_heap_caps.h>
 
 #include <algorithm>
+#include <cstring>
+
+#include "Fnv1a.h"
 
 namespace {
+
+inline uint16_t be16(const uint8_t* p) { return static_cast<uint16_t>((p[0] << 8) | p[1]); }
+inline uint32_t be32(const uint8_t* p) {
+  return (static_cast<uint32_t>(p[0]) << 24) | (static_cast<uint32_t>(p[1]) << 16) |
+         (static_cast<uint32_t>(p[2]) << 8) | static_cast<uint32_t>(p[3]);
+}
 
 // Cache growth policy: PsramAlloc ABORTS when fiFontMalloc fails, and vector
 // doubling transiently needs old+new blocks, so every cache expansion must be
@@ -630,6 +639,51 @@ const EpdGlyph* TtfEpdFont::missThunk(void* ctx, const uint32_t codepoint) {
 int8_t TtfEpdFont::kernThunk(void* ctx, const uint32_t leftCp, const uint32_t rightCp) {
   Face* f = static_cast<Face*>(ctx);
   return f->owner->faultKern(*f, leftCp, rightCp);
+}
+
+bool TtfEpdFont::readSource(const Source& src, const uint32_t offset, uint8_t* buffer, const uint32_t count) {
+  if (!src.streamed) {
+    if (src.data == nullptr || offset > src.len || count > src.len - offset) return false;
+    if (count > 0) memcpy(buffer, src.data + offset, count);
+    return true;
+  }
+  if (offset > src.fileSize || count > src.fileSize - offset) return false;
+  return src.read(src.ctx, offset, buffer, count) == count;
+}
+
+bool TtfEpdFont::readSfntHeader(const Source& src, uint32_t* base, uint8_t (&header)[12]) {
+  *base = 0;
+  if (!readSource(src, 0, header, sizeof(header))) return false;
+  // OpenType collections ('ttcf' = 0x74746366) store the first font offset at byte 12.
+  if (be32(header) != 0x74746366u) return true;
+  uint8_t first[4];
+  if (!readSource(src, 12, first, sizeof(first))) return false;
+  *base = be32(first);
+  return readSource(src, *base, header, sizeof(header));
+}
+
+uint32_t TtfEpdFont::contentKey() const {
+  const TtfEpdFont* root = this;
+  while (root->master_) root = root->master_;
+  uint32_t hash = fnv1a::OFFSET_BASIS;
+  for (const Source& src : root->sources_) {
+    const auto size = static_cast<uint32_t>(src.present ? (src.streamed ? src.fileSize : src.len) : 0);
+    hash = fnv1a::hash(&size, sizeof(size), hash);
+    uint32_t base;
+    uint8_t header[12];
+    if (!src.present || !readSfntHeader(src, &base, header)) continue;
+    hash = fnv1a::hash(header, sizeof(header), hash);
+    // Real fonts have a few dozen tables; the cap bounds a corrupt count.
+    const uint32_t numTables = std::min<uint32_t>(be16(header + 4), 256);
+    uint8_t records[16 * 16];
+    for (uint32_t done = 0; done < numTables;) {
+      const uint32_t count = std::min<uint32_t>(numTables - done, sizeof(records) / 16);
+      if (!readSource(src, base + sizeof(header) + 16 * done, records, 16 * count)) break;
+      hash = fnv1a::hash(records, 16 * count, hash);
+      done += count;
+    }
+  }
+  return hash | 1u;
 }
 const uint8_t* TtfEpdFont::bitmapThunk(void* ctx, const EpdGlyph* glyph) {
   if (glyph == nullptr || glyph->dataLength == 0) return nullptr;
