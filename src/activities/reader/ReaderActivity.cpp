@@ -20,7 +20,6 @@
 #include "XtcReaderActivity.h"
 #include "activities/RenderLock.h"
 #include "apps_local/readingstats/ReadingStatsLog.h"  // fork-local seam
-#include "sync/ReadingSessionLog.h"
 #include "util/PluginEvents.h"
 
 ReaderActivity::ReaderActivity(const char* name, GfxRenderer& renderer, MappedInputManager& mappedInput,
