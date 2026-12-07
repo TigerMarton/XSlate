@@ -1,6 +1,6 @@
-# Anti-Spoiler E-Reader AI Companion (`companion-bridge`)
+# Marginalia — Anti-Spoiler E-Reader AI Companion (`companion-bridge`)
 
-Self-contained backend service for XMarginalia's in-book AI Companion (`Who is this?`, `What is this?`, `Explain` on selected text, and `Where was I?` / `Recap chapter so far` in the reader menu). See [docs/companion.md](../../docs/companion.md) for the full architecture and setup guide.
+Self-contained backend service for XSlate's in-book **Marginalia AI Companion** (`Who is this?`, `What is this?`, `Explain` on selected text, and `Where was I?` / `Recap chapter so far` in the reader menu, with contextual follow-up prompts). See [docs/companion.md](../../docs/companion.md) for the full architecture and setup guide.
 
 ## Key Features
 1. **Strict Intra-Chapter Spoiler Gate (`CutoffResolver`)**:

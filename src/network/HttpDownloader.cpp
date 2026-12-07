@@ -70,7 +70,7 @@ void applyCommonClientSetup(freeink::SecureHttpClient& http, const std::string& 
   // setUserAgent replaces SecureHttpClient's built-in UA; addHeader would
   // append a second User-Agent header, which strict servers reject (aiohttp
   // answers 400 "Duplicate 'User-Agent' header found").
-  http.setUserAgent("XMarginalia-ESP32-" CROSSPOINT_VERSION);
+  http.setUserAgent("XSlate-ESP32-" CROSSPOINT_VERSION);
   if (!sameOrigin) return;
   devreport::Header report[devreport::kHeaderCount];
   const int reportHeaders = devreport::headersFor(url.c_str(), report);

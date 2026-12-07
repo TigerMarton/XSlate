@@ -384,17 +384,14 @@ void testIsOwnHost() {
   check(!devreport::isOwnHost(nullptr), "null is not ours");
 }
 
-// The update check asks the site first and GitHub second (ReleaseSources.h):
-// the first source is one the device reports to, so a check counts it on the
-// board; the second is not, and is the fallback that keeps OTA alive.
+// The update check asks GitHub releases/latest directly (ReleaseSources.h)
+// and does not report device telemetry headers to GitHub.
 void testReleaseSources() {
-  check(release_sources::kCount == 2, "two sources: the site, then github");
-  check(devreport::reportsTo(true, release_sources::kUrls[0]), "the first source is ours: the check is counted");
-  check(!devreport::reportsTo(true, release_sources::kUrls[1]),
-        "the second source is not: the fallback reports nothing");
-  check(std::string(release_sources::kUrls[0]) == "https://crossplay.ma-r-s.com/api/latest", "the site's /api/latest");
-  check(std::string(release_sources::kUrls[1]) == "https://api.github.com/repos/ma-r-s/crossplay/releases/latest",
-        "github's releases/latest, exactly what the check asked before");
+  check(release_sources::kCount == 1, "one source: github releases/latest");
+  check(!devreport::reportsTo(true, release_sources::kUrls[0]),
+        "github source does not receive device report headers");
+  check(std::string(release_sources::kUrls[0]) == "https://api.github.com/repos/glintux/XSlate/releases/latest",
+        "github releases/latest points at glintux/XSlate");
 }
 
 void testReportsTo() {

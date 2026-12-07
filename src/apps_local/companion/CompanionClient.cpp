@@ -246,7 +246,7 @@ CompanionResponse CompanionClient::query(const CompanionQuery& req) {
   http.setTimeout(60000);
   http.setFollowRedirects(2);
   http.setReuse(false);
-  http.setUserAgent("XMarginalia-Companion");
+  http.setUserAgent("XSlate-Marginalia");
 
   const std::string url = cfg.baseUrl() + "/api/ereader/v1/query";
   if (!http.begin(url)) {

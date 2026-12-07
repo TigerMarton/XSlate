@@ -155,6 +155,6 @@ build environments, installation assets and device verification steps.
 [BOOX Picco](picco.md) covers Picco's single-slot partition safety rules,
 `app_only_upload.py` / `app_slot_guard.py`, and PSRAM memory layout.
 
-[XMarginalia Architecture & Upstream Differences](xmarginalia-differences.md)
-itemizes every XMarginalia feature, board profile, SDK change, script, and
+[XSlate Architecture & Upstream Differences](xslate-differences.md)
+itemizes every XSlate feature, board profile, SDK change, script, and
 upstream fix not present in CrossPoint, CrossInk, or CrossPlay.

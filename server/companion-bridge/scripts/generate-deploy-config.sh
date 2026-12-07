@@ -53,7 +53,7 @@ generate_secret() {
 }
 
 echo -e "${GREEN}======================================================================${RESET}"
-echo -e "${GREEN}  XMarginalia Anti-Spoiler AI Companion — Deployment Snippet Wizard   ${RESET}"
+echo -e "${GREEN}  XSlate Marginalia AI Companion — Deployment Snippet Wizard        ${RESET}"
 echo -e "${GREEN}  (Read-only: prints copy/paste blocks without modifying your files)  ${RESET}"
 echo -e "${GREEN}======================================================================${RESET}"
 echo ""
@@ -124,7 +124,7 @@ ssh -p ${SSH_PORT} "${SSH_USER}@${SSH_HOST}" "mkdir -p '${REMOTE_BRIDGE_DIR}/dat
 STEP 2: Create a dedicated \`marginalia.env\` file on your Server
         (at ${REMOTE_STACK_DIR}/marginalia.env — keeps your main .env untouched!)
 ================================================================================
-# --- XMarginalia Anti-Spoiler AI Companion (marginalia.env) ---
+# --- XSlate Marginalia AI Companion (marginalia.env) ---
 COMPANION_API_KEY=${COMPANION_API_KEY}
 LOCALAI_BASE_URL=${LOCALAI_BASE_URL}
 LOCALAI_CHAT_MODEL=auto

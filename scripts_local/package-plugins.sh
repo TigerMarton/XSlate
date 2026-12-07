@@ -13,7 +13,7 @@ import os
 import zipfile
 
 plugins_dir = "plugins"
-out_zip = os.path.join("dist", "xmarginalia-audiobookshelf-plugin.zip")
+out_zip = os.path.join("dist", "xslate-audiobookshelf-plugin.zip")
 plugin_name = "audiobookshelf"
 src_dir = os.path.join(plugins_dir, plugin_name)
 

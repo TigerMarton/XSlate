@@ -1,5 +1,5 @@
 /*
- * XMarginalia Walnut-CGB bridge (ported from Ink-boy, MIT).
+ * XSlate Walnut-CGB bridge (ported from Ink-boy, MIT).
  * License and upstream notices are retained in lib/WalnutCGB/src/walnut_cgb.h.
  */
 

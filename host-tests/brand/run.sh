@@ -82,7 +82,7 @@ PROTECTED = [
      "the SD card directory holding every user's saves, progress, settings and caches"),
     (["src"], "CROSSPOINT-BOARD-V1:", 2, r"CROSSPLAY-BOARD-V1",
      "firmware image magic; upstream's web flasher and our own OTA guard scan for it"),
-    (["src"], 'String message = "crosspoint (on "', 1, r'"crossplay \(on "',
+    (["src"], '"crosspoint (on ', 1, r'"(?:crossplay|xslate) \(on ',
      "the discovery reply Calibre's plugin AND scripts_local/wifi-flash.sh match on"),
     (["lib"], "sync.crosspointreader.com", 1, r"crossplayreader\.com",
      "upstream's sync server, a real hostname existing accounts live on"),
@@ -207,6 +207,11 @@ ALLOWED = {
     "crosspoint-icon.svg": "the logo's asset path; the file behind it is CrossPlay's icon",
     # Upstream 2.0.0 JS plugin bridge exposed on window.CrossPoint:
     "CrossPoint.": "the plugin bridge global on window; protocol API, never shown",
+    # License bundle generator and historical font comments:
+    "CrossPoint Reader firmware licenses": "release license bundle header in build_release_license.py",
+    "Original CrossPoint code uses MIT": "release license bundle header in build_release_license.py",
+    "CrossPoint MIT license": "release license bundle header in build_release_license.py",
+    "CrossPoint 2.0": "historical note on font movement in wikipedia/glyphs.py",
 }
 
 # Literals that are protocol or persisted keys rather than labels. Allowed only
@@ -299,8 +304,8 @@ guide_bad = [
 check(not guide_bad, "USER_GUIDE.md says CrossPlay throughout, not just its heading",
       "\n       " + "\n       ".join(guide_bad) if guide_bad else "")
 
-check('STR_CROSSPLAY: "XMarginalia"' in read("lib/I18n/translations/english.yaml"),
-      "the wordmark string is XMarginalia")
+check('STR_CROSSPLAY: "XSlate"' in read("lib/I18n/translations/english.yaml"),
+      "the wordmark string is XSlate")
 missing = [n for n in langs if "STR_CROSSPLAY:" not in read(f"lib/I18n/translations/{n}")]
 check(not missing, "every language defines the wordmark", ", ".join(missing))
 
@@ -329,7 +334,16 @@ literal_of(r'(AP_)?HOSTNAME *= *"[^"]*"', "the mDNS name shown on screen")
 literal_of(r'DEVICE_NAME\[\] *= *"[^"]*"', "the name a sync server shows")
 literal_of(r'setUserAgent\("[^"]*"', "the HTTP User-Agent (setUserAgent)")
 literal_of(r'"User-Agent", *"[^"]*"', "the HTTP User-Agent (raw header)", required=False)
-literal_of(r'info \+= "XMarginalia[^"]*"', "the crash report header")
+literal_of(r'info \+= "XSlate[^"]*"', "the crash report header")
+
+stale_xm = []
+for subdir, exts in (("src", (".cpp", ".h", ".html", ".js", ".c")), ("lib", (".cpp", ".h", ".c", ".yaml")), ("site", (".html", ".js", ".css", ".svg", ".webmanifest"))):
+    for rel in walk(subdir, exts):
+        if rel == "src/network/OtaUpdater.cpp":
+            continue  # keeps legacy "xmarginalia-" tag prefix stripping for v1.1.0 upgraders
+        if "xmarginalia" in read(rel).lower():
+            stale_xm.append(rel)
+check(not stale_xm, "no stale XMarginalia branding remains in src, lib, or site", ", ".join(stale_xm[:8]))
 
 # ---------------------------------------------------------------------------
 # PART FOUR. The mark. Generated files go stale silently: a hand-edit compiles,
@@ -350,22 +364,26 @@ check(not re.search(r"[ \t]+$", logo, re.MULTILINE),
       "the generated header has no trailing whitespace for the formatter to strip")
 check(logo.rstrip().endswith("};"), "the generated header closes the way clang-format leaves it")
 
-# The device mark and the site mark are one shape; identity.md tells maintainers
-# to change one and change the others, so their geometry must agree.
-site = read("site/assets/logo.svg")
-sw = float(re.search(r'stroke-width="([\d.]+)"', site).group(1))
-mx, my, mrun = re.search(r'd="M([\d.]+) ([\d.]+)V[\d.]+h(-?[\d.]+)"', site).groups()
-scale = 120 / float(re.search(r'viewBox="0 0 (\d+)', site).group(1))
-arm_units = (float(my) - sw / 2)
-site_arm = round((float(my) + sw / 2 - (float(mx) - sw / 2)) * scale)
-script = read("scripts/generate_logo.py")
-dev_arm = int(re.search(r"^ARM = (\d+)", script, re.MULTILINE).group(1))
-check(dev_arm == site_arm, "the device bracket is the same length as the site's",
-      f"device ARM={dev_arm}px, site mark scales to {site_arm}px -- the marks would differ")
+# The device mark and all 32x32 site/webui SVG marks share the XSlate B5
+# Diagonal Split Slate geometry and title.
+dev_svg = read("src/images/logo.svg")
+check("<title>XSlate</title>" in dev_svg and "M32 12H88" in dev_svg and 'x="71" y="79" width="12" height="12"' in dev_svg,
+      "src/images/logo.svg carries the XSlate B5 mark")
+
+for svg_rel in (
+    "site/assets/logo.svg",
+    "site/assets/logo-dark.svg",
+    "site/assets/favicon.svg",
+    "src/network/html/assets/crosspoint-icon.svg",
+):
+    svg_txt = read(svg_rel)
+    check("<title>XSlate</title>" in svg_txt and "M8.533 3.2H23.467" in svg_txt
+          and 'x="18.933" y="21.067" width="3.2" height="3.2"' in svg_txt,
+          f"{svg_rel} matches the XSlate B5 geometry")
 
 for rel in ("src/activities/boot_sleep/BootActivity.cpp", "src/activities/boot_sleep/SleepActivity.cpp"):
     src = read(rel)
-    check("tr(STR_CROSSPLAY)" in src, f"{os.path.basename(rel)} draws the CrossPlay wordmark")
+    check("tr(STR_CROSSPLAY)" in src, f"{os.path.basename(rel)} draws the XSlate wordmark")
     check("Logo120" in src, f"{os.path.basename(rel)} draws the mark")
 
 # ---------------------------------------------------------------------------
@@ -379,8 +397,8 @@ h1 = guide.splitlines()[0].lstrip("# ").strip()
 check(f"# {h1}\\n" in epub, "the EPUB generator's heading pattern matches USER_GUIDE.md",
       f"the guide's H1 is {h1!r} and the script does not look for it, so it would stop stripping the TOC")
 check(r"(?:\A|\n)#" in epub, "the TOC pattern anchors at start-of-file, not only after a newline")
-check("add_author('CrossPoint Reader Project')" in epub and ("add_author('XMarginalia')" in epub or "add_author('CrossPlay')" in epub),
-      "the EPUB credits upstream for the guide it wrote, alongside the fork")
+check("add_author('CrossPoint Reader Project')" in epub and "add_author('XSlate')" in epub,
+      "the EPUB credits upstream for the guide it wrote, alongside XSlate")
 
 print(f"{checks} checks, {failed} failed")
 sys.exit(1 if failed else 0)

@@ -445,7 +445,7 @@
                 throw new Error(
                   "This device keeps its maker's partition table, as the BOOX Picco does. " +
                     "This installer would write over its recovery partition, so nothing was written. " +
-                    "A Picco is installed into its app slot only; see the XMarginalia README.",
+                    "A Picco is installed into its app slot only; see the XSlate README.",
                 );
               });
           }

@@ -1,8 +1,8 @@
-# XMarginalia User Guide
+# XSlate User Guide
 
-Welcome to the **XMarginalia** firmware, a fork of CrossPoint for the Xteink X4 Pro, the Seeed reTerminal Sticky, and the Onyx BOOX Picco. This guide outlines the hardware controls, navigation, and reading features of the device.
+Welcome to the **XSlate** firmware, a fork of CrossPoint for the Xteink X4 Pro, the Seeed reTerminal Sticky, the EEGO A4, and the Onyx BOOX Picco. This guide outlines the hardware controls, navigation, and reading features of the device.
 
-- [XMarginalia User Guide](#xmarginalia-user-guide)
+- [XSlate User Guide](#xslate-user-guide)
   - [1. Hardware Overview](#1-hardware-overview)
     - [Button Layout](#button-layout)
     - [Taking a Screenshot](#taking-a-screenshot)

@@ -104,11 +104,17 @@ OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
   }
 
   latestVersion = tag;
-  // Tags carry a v prefix ("v1.3.3"); CROSSPOINT_VERSION does not ("1.3.3").
-  // Comparing them raw meant isUpdateNewer()'s sscanf choked on the 'v' and
-  // compared uninitialized ints -- every install since v1.0.0 rode on that
-  // garbage reading as "newer", and a device already on the latest release
-  // was offered itself as an update. Found on hardware, naturally.
+  // Release tags may carry a product prefix ("xslate-v1.2.0", "xmarginalia-v1.1.0")
+  // and/or a leading "v" ("v1.3.3"); CROSSPOINT_VERSION does not ("1.2.0").
+  // Strip known prefixes before comparing three-segment semver integers so a device
+  // running the latest release accurately recognizes it as up to date.
+  for (const char* prefix : {"xslate-", "XSlate-", "xmarginalia-", "XMarginalia-"}) {
+    const size_t prefixLen = std::strlen(prefix);
+    if (latestVersion.compare(0, prefixLen, prefix) == 0) {
+      latestVersion.erase(0, prefixLen);
+      break;
+    }
+  }
   if (!latestVersion.empty() && (latestVersion[0] == 'v' || latestVersion[0] == 'V')) {
     latestVersion.erase(0, 1);
   }

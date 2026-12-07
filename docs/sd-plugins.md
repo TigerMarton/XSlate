@@ -389,7 +389,7 @@ JSON catalogs may also map `description`, `detail_author`, and `repository` for 
     //   "token_path": "access_token"
   },
 
-  "sync": {                                 // optional two-way reader Sync Progress (XMarginalia)
+  "sync": {                                 // optional two-way reader Sync Progress (XSlate)
     "require_meta": "abs_item_id",          // sidecar key required in <book>.meta.json
     "pull": {
       "url": "{cfg.server_url}/api/me/progress/{meta.abs_item_id}",

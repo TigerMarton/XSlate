@@ -7,7 +7,7 @@ same 800x480 panel and GT911 touch; three buttons, no frontlight). The **M5Stack
 800x480 panel, with FT6336G touch, two buttons and a frontlight. The **BOOX
 Picco** (since 2026-10-30) is the same S3 class again: 800x480 panel, TMA525C
 touch, Up/Down side keys and a warm/cool frontlight, but it keeps the vendor's
-partition table with one app slot and a `safeboot` recovery partition. XMarginalia
+partition table with one app slot and a `safeboot` recovery partition. XSlate
 writes that one slot and nothing else, so the Picco takes no update over Wi-Fi
 or from the SD card (the compromise upstream made too); see the README. The
 design floor stays the X4 Pro -- two side keys plus touch; see
@@ -255,18 +255,18 @@ swallow machinery (now a one-line wrapper kept for Minesweeper's flag hold).
 After that merge `base` fast-forwards along `crosspoint/develop` as before;
 the next syncs should be routine again until upstream's next big line.
 
-## CrossInk Integration, XMarginalia Extensions & Multi-Upstream Synchronization
+## CrossInk Integration, XSlate Extensions & Multi-Upstream Synchronization
 
-This fork extends CrossPoint and CrossPlay across **Xteink X4 Pro**, **Seeed reTerminal Sticky**, **M5Stack PaperMono / Lite**, **Onyx BOOX Picco**, and **EEGO Reader A4 / A4 Lite**. See [docs/xmarginalia-differences.md](docs/xmarginalia-differences.md) for the complete itemized feature and seam inventory:
+This fork extends CrossPoint and CrossPlay across **Xteink X4 Pro**, **Seeed reTerminal Sticky**, **M5Stack PaperMono / Lite**, **Onyx BOOX Picco**, and **EEGO Reader A4 / A4 Lite**. See [docs/xslate-differences.md](docs/xslate-differences.md) for the complete itemized feature and seam inventory:
 
 - **Controls & Hardware Inputs**: Master reader touch toggle, edge gestures, tilt sensitivity, side-button long-press/combo actions, and CrossInk power-button shortcuts (`doubleClickPwrLight` + `PWR_CONFIRM` / `PWR_BOOKMARK` / `PWR_SYNC` / `PWR_READER_MENU`), alongside EEGO A4 UID readout (`HalSystem::getEegoUid`), 500 ms idle, and 400 ms wake hold.
 - **P2P Nearby Transfer**: Direct device-to-device EPUB/wallpaper transfer over ESP-NOW (`NearbyBookTransferActivity`) with mutual exclusion against CrossPlay's multiplayer `LinkRadio`.
 - **Hardware-Backed Reading Stats**: Dedicated I2C RTC and `GlobalReadingStats` / `BookReadingStats` / `BookStatsActivity` with reading streaks and multi-device sync.
-- **Per-Book Typography & Layout**: `BookSettings`, Focus Reading (`focusReadingEnabled`), eye-pacing guide dots, forced first-line paragraph indents, markup styling (`<mark>`, `<s>`, `<del>`), and shortened formatting indicators.
+- **Per-Book Typography & Layout**: `BookSettings`, Focus Reading (`focusReadingEnabled`), eye-pacing guide dots, darker text AA (`TextDarkness` paired with `#4601` PSRAM full-text AA), embedded `@font-face` (`#3934`), custom UI font (`#4563`), forced first-line paragraph indents, markup styling (`<mark>`, `<s>`, `<del>`), and shortened formatting indicators.
 - **Modular 8-Slot Status Bar & Themes**: Configurable Top (`topLeft`/`topCenter`/`topRight`) and 5-slot Bottom (`bottomLeft`/`bottomMidLeft`/`bottomCenter`/`bottomMidRight`/`bottomRight`) lanes, repositionable progress bar (with EEGO A4 slim bottom-inset rendering), and **Dashboard** / **Minimal** UI themes.
-- **Audiobookshelf SD Plugin (`plugins/audiobookshelf/`)**: Direct library browsing, search, EPUB + `.meta.json` download, existing SD book matcher, offline progress outbox, and two-way in-reader CFI/progress sync (packaged into `dist/xmarginalia-audiobookshelf-plugin.zip`).
-- **Spoiler-Free AI Companion (`src/apps_local/companion/`, `server/companion-bridge/`)**: Progress-gated character/term lookup and chapter recaps backed by a self-hosted LLM bridge.
-- **Tabletop Suite (`src/apps_local/tabletop/`)**: 10 competitive board/tile/dice games (Solo AI, 2P pass-and-play, ESP-NOW **PLAY NEARBY**) plus a 4-tool virtual sandbox; CrossPlay's `apps_local/rss/` is intentionally excluded.
+- **Audiobookshelf SD Plugin (`plugins/audiobookshelf/`)**: Direct library browsing, search, EPUB + `.meta.json` download, existing SD book matcher, offline progress outbox, and two-way in-reader CFI/progress sync (packaged into `dist/xslate-audiobookshelf-plugin.zip`).
+- **Spoiler-Free Marginalia AI Companion (`src/apps_local/companion/`, `server/companion-bridge/`)**: Progress-gated character/term lookup, contextual follow-ups, and chapter recaps backed by a self-hosted LLM bridge.
+- **Tabletop Suite & EinkBoy (`src/apps_local/tabletop/`, `src/apps_local/einkboy/`)**: 10 competitive board/tile/dice games (Solo AI, 2P pass-and-play, ESP-NOW **PLAY NEARBY**), a 4-tool virtual sandbox, and the opt-in Game Boy / GBC emulator (`EinkBoy`); CrossPlay's `apps_local/rss/`, `apps_local/weather/`, and German Wikipedia are intentionally excluded.
 - **`freeink-sdk` Customizations (`glintux/freeink-sdk`, `einkboy-fast-refresh`)**: All-PSRAM wolfSSL allocators in `SecureClient.cpp` (`psramFound()` for every `BOARD_HAS_PSRAM` board), PSRAM `_asyncShadow`, `Opds/` parser/client enhancements, and opt-in game-mode display primitives (scaled DU/Mode-3 LUTs, changed-rectangle diff windowing, UC8279 `pulseScan`, 40 MHz game SPI hook) kept isolated from reader refreshes.
 - **Build, Release & Flash Tooling**: `scripts_local/build-release.sh` (builds `gh_release_x4pro`, `gh_release_picco`, `gh_release_eego_a4` and packages plugins), `scripts_local/flash-device.sh` (auto-detecting USB flasher), `scripts/app_only_upload.py` + `scripts_local/app_slot_guard.py` + `scripts_local/check-partitions.sh`, `scripts_local/sync-all.sh`, and `host-tests/run-all.sh`.
 - **Partition & Flash Safety**: Enforces strict flash offset safety: BOOX Picco writes strictly at `0xE0000` (preserving vendor bootloader and `safeboot`), while X4 Pro/EEGO A4 factory binaries start at `0x0` (`app` at `0x10000`).

@@ -21,12 +21,20 @@ Everything above the marker is written by hand.
 
 <!-- releases, newest first -->
 
+### 1.2.0
+
+- **XSlate Rebrand, Icon & OTA**: Rebranded firmware, Web UI, hostnames (`xslate.local`), AP SSID (`XSlate`), and docs from XMarginalia to **XSlate** (retaining **Marginalia** for the in-book AI Companion and keeping `/.crosspoint` SD paths compatible across upgrades), adopted the **Diagonal Split Slate** 1-bit boot/site mark, repointed OTA release checks to `glintux/XSlate`, and updated `OtaUpdater` to strip `xslate-v` / `xmarginalia-v` tag prefixes.
+- **EinkBoy Emulator & Fast-Refresh SDK**: Added opt-in Game Boy and Game Boy Color emulator (**EinkBoy**, hidden by default with persistent `+EINKBOY` opt-in in Games) powered by Peanut-GB and Walnut-CGB with overlapped `STANDARD`/`FAST`/`TURBO`/`PULSE` refresh modes, multi-touch controls, SRAM saves, and `glintux/freeink-sdk` (`upstream/main` `57cd928e` merge + fast-refresh display primitives).
+- **Marginalia AI Companion & Audiobookshelf**: Added contextual follow-up prompts, tightened bridge responses, reader-setting swipe navigation on Companion response screens, and collision-safe Audiobookshelf progress sync (`guard_sync` + `abs_sync` verification).
+- **Reader & Typography**: Added **Darker Text** anti-aliasing remapping paired with PSRAM full-text AA (`#4601`), embedded EPUB `@font-face` support (`#3934`), Custom UI Font setting (`#4563`), Focus Reading bold-prefix length tuning (`48f68215c`), shrunk built-in font tables (`#4609`, freeing ~845 KB Flash on X4 Pro / EEGO A4), and per-family SD font fallbacks (`#4664`).
+- **Upstream Sync (CrossPlay `v1.16.1` + CrossPoint `2.1.0rc` / `develop`)**: Integrated CrossPlay `v1.15.0`–`v1.16.1` (omitting experimental RSS, Weather, and German Wikipedia) and CrossPoint updates through `ced0c4466` including WebUI plugin navigation (`#4479`), Lyra home progress (`#4549`), header normalization (`#4551`/`#4568`), wolfSSL TLS record reservation & range fixes (`#4576`), reuse of open EPUB archives & directory handles (`#4603`/`#4619`), faster sleep transition (`#4620`), TTF idle prewarming (`#4661`), CJK interval presets (`#4663`), and TOC soft-hyphen cleanup (`#4659`).
+
 ### 1.1.0
 
 - **Audiobookshelf SD Plugin**: Bundled direct Audiobookshelf plugin (`plugins/audiobookshelf/`) with library browsing/search, existing SD book `.meta.json` sidecar matching, offline progress outbox, and two-way EPUB CFI / progress sync in the reader.
 - **EEGO Reader A4 & BOOX Picco**: Added EEGO A4 (`gh_release_eego_a4` / `eego_a4`) board support, factory MAC UID in About (`#4520`), slim inset progress bar, 500 ms idle and 400 ms wake hold (`#4494`), plus Picco `#4362` absolute grayscale, `#4510` single-slot upload guards (`app_slot_guard.py`), and fail-open installer checks.
 - **CrossInk 2.0, Status Bar & OPDS**: Restored 5-slot bottom modular status bar (`Bottom Mid-Left` / `Bottom Mid-Right`), placed OPDS browser under File Transfer, preserved CrossInk touch/edge/tilt/side-button/power-shortcut controls, and unified `freeink-sdk` PSRAM wolfSSL (`SecureClient.cpp`) + `Opds/` fixes.
-- **CrossPlay `v1.15.1` Sync & Docs**: Ported unified `HttpDownloader` door & 401 retry, build-date `ClockFloor`, Show File Extensions (`#4450`), Hide New Files in Recent & Settings Refresh Library (`#4509`), font cache cleanup (`#4469`), bottom margin (`#4444`), `OptionPopup` scrolling (`#4460`), dictionary side buttons (`#4512`), Study paging/clock/`.lst` glyph lists/header alignment, Notes `EDIT ON YOUR PHONE`, Wikipedia install font/margins, and itemized differences in [xmarginalia-differences.md](xmarginalia-differences.md).
+- **CrossPlay `v1.15.1` Sync & Docs**: Ported unified `HttpDownloader` door & 401 retry, build-date `ClockFloor`, Show File Extensions (`#4450`), Hide New Files in Recent & Settings Refresh Library (`#4509`), font cache cleanup (`#4469`), bottom margin (`#4444`), `OptionPopup` scrolling (`#4460`), dictionary side buttons (`#4512`), Study paging/clock/`.lst` glyph lists/header alignment, Notes `EDIT ON YOUR PHONE`, Wikipedia install font/margins, and itemized differences in [xslate-differences.md](xslate-differences.md).
 
 ### 1.0.0
 

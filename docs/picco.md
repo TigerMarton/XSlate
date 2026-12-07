@@ -1,6 +1,6 @@
 # BOOX Picco
 
-The BOOX Picco runs XMarginalia with one catch that applies to every board write: **its partition table is the maker's, not CrossPoint's**, and overwriting that table drops the vendor's `safeboot` recovery partition. Every build, flasher, and test rule here writes only the app slot at `0xE0000` and refuses anything else.
+The BOOX Picco runs XSlate with one catch that applies to every board write: **its partition table is the maker's, not CrossPoint's**, and overwriting that table drops the vendor's `safeboot` recovery partition. Every build, flasher, and test rule here writes only the app slot at `0xE0000` and refuses anything else.
 
 ## References
 
@@ -17,7 +17,7 @@ The BOOX Picco runs XMarginalia with one catch that applies to every board write
 | `nvs`      | `0x9000`   | `0xC000`   | Vendor NVS                                           |
 | `otadata`  | `0x15000`  | `0x2000`   |                                                      |
 | `safeboot` | `0x20000`  | `0xC0000`  | Factory app: vendor recovery image                   |
-| `app`      | `0xE0000`  | `0xE70000` | `ota_0`: the single slot XMarginalia is written into |
+| `app`      | `0xE0000`  | `0xE70000` | `ota_0`: the single slot XSlate is written into |
 | `spiffs`   | `0xF50000` | `0x80000`  |                                                      |
 | `coredump` | `0xFD0000` | `0x10000`  |                                                      |
 
@@ -42,7 +42,7 @@ Every path enforces `0xE0000`-only writes and disables self-OTA (`UpdateSlot.h` 
 ## Memory & TLS Architecture
 
 - **Display buffers in PSRAM**: `FREEINK_FB_PSRAM=1` + `freeink-sdk`'s `_asyncShadow` PSRAM allocation keep internal DRAM available.
-- **All-PSRAM wolfSSL heap in `freeink-sdk`**: Rather than a Picco-only hook, XMarginalia routes wolfSSL allocations (`XMALLOC`/`XFREE`/`XREALLOC`) to SPIRAM for all `BOARD_HAS_PSRAM` boards inside `freeink-sdk`'s `SecureClient.cpp`, keeping TLS handshakes reliable across OPDS, Audiobookshelf, AI Companion, Hacker News, xkcd, and Study sync.
+- **All-PSRAM wolfSSL heap in `freeink-sdk`**: Rather than a Picco-only hook, XSlate routes wolfSSL allocations (`XMALLOC`/`XFREE`/`XREALLOC`) to SPIRAM for all `BOARD_HAS_PSRAM` boards inside `freeink-sdk`'s `SecureClient.cpp`, keeping TLS handshakes reliable across OPDS, Audiobookshelf, Marginalia AI Companion, Hacker News, xkcd, and Study sync.
 
 Before your first flash, back up the full 16 MB stock flash once:
 

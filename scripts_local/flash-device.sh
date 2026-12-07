@@ -95,9 +95,9 @@ detect_serial_port() {
     return 0
   fi
 
-  # 1. Prefer Linux /dev/serial/by-id containing Espressif or XMarginalia/CrossPoint
+  # 1. Prefer Linux /dev/serial/by-id containing Espressif or XSlate/XMarginalia/CrossPoint
   local by_id
-  for by_id in /dev/serial/by-id/*Espressif* /dev/serial/by-id/*XMarginalia* /dev/serial/by-id/*CrossPoint*; do
+  for by_id in /dev/serial/by-id/*Espressif* /dev/serial/by-id/*XSlate* /dev/serial/by-id/*XMarginalia* /dev/serial/by-id/*CrossPoint*; do
     if [ -e "$by_id" ]; then
       readlink -f "$by_id"
       return 0

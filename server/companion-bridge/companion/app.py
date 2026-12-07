@@ -342,7 +342,7 @@ try:
     from fastapi import FastAPI, Request
     from fastapi.responses import JSONResponse
 
-    app = FastAPI(title="XMarginalia Anti-Spoiler Companion Bridge", docs_url=None, redoc_url=None)
+    app = FastAPI(title="XSlate Marginalia AI Companion Bridge", docs_url=None, redoc_url=None)
     _ENGINE: CompanionEngine | None = None
 
     def get_engine() -> CompanionEngine:

@@ -1,4 +1,4 @@
-# Installing XMarginalia
+# Installing XSlate
 
 The README covers the one-click browser install, which is what almost
 everybody wants. This file is the rest: installing by hand, updating a device
@@ -10,7 +10,7 @@ cross-chip flash. Install [CrossPoint](https://crosspointreader.com/) on those
 instead: it is excellent, and it is what this is built on.
 
 > [!NOTE]
-> **Plugin Release Artifact**: `./scripts_local/build-release.sh` also packages `dist/xmarginalia-audiobookshelf-plugin.zip` (`audiobookshelf/`). Extract it into `/plugins/` or `/.crosspoint/plugins/` on your SD card and enable **Settings -> Connectivity -> Plugins**.
+> **Plugin Release Artifact**: `./scripts_local/build-release.sh` also packages `dist/xslate-audiobookshelf-plugin.zip` (`audiobookshelf/`). Extract it into `/plugins/` or `/.crosspoint/plugins/` on your SD card and enable **Settings -> Connectivity -> Plugins**.
 
 Between the supported S3 devices the firmware protects you. Every image carries its
 board name and both updaters refuse an image built for the other board.
@@ -20,9 +20,9 @@ You do not need to have installed CrossPoint first.
 ## By hand, over USB
 
 1. Download your device's full image from the
-   [XMarginalia releases page](https://github.com/glintux/XMarginalia/releases):
-   `xmarginalia-<version>-x4pro-full.bin` for the X4 Pro or
-   `xmarginalia-<version>-eego_a4-full.bin` for EEGO A4 (or historical
+   [XSlate releases page](https://github.com/glintux/XSlate/releases):
+   `xslate-<version>-x4pro-full.bin` for the X4 Pro or
+   `xslate-<version>-eego_a4-full.bin` for EEGO A4 (or historical
    `crossplay-<version>-sticky-full.bin` / `crossplay-<version>-papermono-full.bin` builds). Each is the whole
    firmware: second-stage bootloader at `0x0`, partition table at `0x8000`,
    application at `0x10000`, in one file.
@@ -32,11 +32,11 @@ You do not need to have installed CrossPoint first.
    for your device:
 
    ```bash
-   esptool.py --chip esp32s3 --baud 921600 write_flash 0x0 xmarginalia-<version>-x4pro-full.bin
+   esptool.py --chip esp32s3 --baud 921600 write_flash 0x0 xslate-<version>-x4pro-full.bin
    ```
 
    ```bash
-   esptool.py --chip esp32s3 --baud 921600 write_flash 0x0 xmarginalia-<version>-eego_a4-full.bin
+   esptool.py --chip esp32s3 --baud 921600 write_flash 0x0 xslate-<version>-eego_a4-full.bin
    ```
 
 For PaperMono / Lite, use:
@@ -128,8 +128,8 @@ The route that works, originally reported on
    [Xteink Unlocker](https://crosspointreader.com/unlocker), which delivers
    it through the device's own update mechanism over Wi-Fi. Use CrossPoint's
    stable release.
-2. Download XMarginalia's **`firmware.bin`** from the
-   [XMarginalia releases page](https://github.com/glintux/XMarginalia/releases). The
+2. Download XSlate's **`firmware.bin`** from the
+   [XSlate releases page](https://github.com/glintux/XSlate/releases). The
    app-only file, exactly that name: not the `-full.bin`, not the `.elf`.
 3. Copy it to the root of the SD card, then on the device:
    **Settings > System > SD Card Firmware Update**, and pick it.

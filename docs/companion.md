@@ -1,6 +1,6 @@
-# AI Companion (`companion-bridge`)
+# Marginalia AI Companion (`companion-bridge`)
 
-XMarginalia includes an optional, spoiler-free **AI Companion** inside the EPUB reader (`src/apps_local/companion/`) backed by a self-hosted Python bridge server (`server/companion-bridge/`). Every query is strictly gated to the text you have already read—nothing past your current page is ever retrieved or sent to the language model.
+**XSlate** includes an optional, spoiler-free **Marginalia AI Companion** inside the EPUB reader (`src/apps_local/companion/`) backed by a self-hosted Python bridge server (`server/companion-bridge/`). Every query is strictly gated to the text you have already read—nothing past your current page is ever retrieved or sent to the language model.
 
 ---
 

@@ -8,7 +8,7 @@ Browse your Audiobookshelf libraries, download EPUB books directly to your SD ca
 2. Copy the `audiobookshelf` folder onto your SD card at either:
    - `/plugins/audiobookshelf/`
    - `/.crosspoint/plugins/audiobookshelf/`
-3. Start **File Transfer** (**Settings -> File Transfer -> Local Web UI** or USB/Wi-Fi web portal) and open **http://crosspoint.local/plugins** (or your device's IP `/plugins`).
+3. Start **File Transfer** (**Settings -> File Transfer -> Local Web UI** or USB/Wi-Fi web portal) and open **http://xslate.local/plugins** (or your device's IP `/plugins`).
 4. Enter your Audiobookshelf **Server URL** (e.g. `https://abs.example.com`) and either sign in with your **Username & Password** (optionally saved device-bound obfuscated on SD as `password_obf`, never exposed back over HTTP) or paste an **Audiobookshelf API Token**, then click **Save & Sign In** and **Test Connection**.
 
 ## Features
