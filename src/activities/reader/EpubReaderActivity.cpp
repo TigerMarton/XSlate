@@ -1989,7 +1989,7 @@ void EpubReaderActivity::renderBook() {
   } else {
     // statusBarOffsetY lowers the status line toward the edge; the text follows it down.
     const int statusLane = SETTINGS.statusBarSpec().hasBottomTextLane()
-                               ? std::max(0, static_cast<int>(bottomBarHeight) - BoardConfig::ACTIVE.statusBarOffsetY)
+                               ? std::max(0, static_cast<int>(bottomBarHeight) - UITheme::getStatusBarOffsetY(renderer))
                                : bottomBarHeight;
     orientedMarginBottom += effectiveMargin + statusLane;
   }

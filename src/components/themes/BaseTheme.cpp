@@ -1133,7 +1133,7 @@ void BaseTheme::drawModularStatusBar(GfxRenderer& renderer, const StatusBarConte
             ? (sb.progressBarHeightPx + 4)
             : 0;
     const int topTextY =
-        orientedMarginTop + ctx.paddingTop + topProgressOffset + 4 + BoardConfig::ACTIVE.statusBarOffsetY;
+        orientedMarginTop + ctx.paddingTop + topProgressOffset + 4 + UITheme::getStatusBarOffsetY(renderer);
     topLeftWidth = drawModularLane(renderer, sb.topLeft, CrossPointSettings::STATUS_BAR_SLOT_NONE, sb.topCenter,
                                    CrossPointSettings::STATUS_BAR_SLOT_NONE, sb.topRight, topTextY, leftClusterX,
                                    rightClusterX, ctx, sb, metrics);
@@ -1144,7 +1144,7 @@ void BaseTheme::drawModularStatusBar(GfxRenderer& renderer, const StatusBarConte
       ctx.fillMargin ? UITheme::getReaderStatusBarHeight() : UITheme::getInstance().getBottomStatusBarHeight();
   if (sb.hasBottomTextLane()) {
     const int bottomTextY = screenHeight - bottomStatusHeight - orientedMarginBottom - ctx.paddingBottom - 4 +
-                            BoardConfig::ACTIVE.statusBarOffsetY - ctx.textYOffset;
+                            UITheme::getStatusBarOffsetY(renderer) - ctx.textYOffset;
     bottomLeftWidth = drawModularLane(renderer, sb.bottomLeft, sb.bottomMidLeft, sb.bottomCenter, sb.bottomMidRight,
                                       sb.bottomRight, bottomTextY, leftClusterX, rightClusterX, ctx, sb, metrics);
   }
@@ -1153,7 +1153,7 @@ void BaseTheme::drawModularStatusBar(GfxRenderer& renderer, const StatusBarConte
   if (ctx.isPageBookmarked) {
     if (sb.hasBottomTextLane()) {
       const int bottomTextY = screenHeight - bottomStatusHeight - orientedMarginBottom - ctx.paddingBottom - 4 +
-                              BoardConfig::ACTIVE.statusBarOffsetY - ctx.textYOffset;
+                              UITheme::getStatusBarOffsetY(renderer) - ctx.textYOffset;
       const int bookmarkX = leftClusterX + (bottomLeftWidth > 0 ? (bottomLeftWidth + 8) : 0);
       drawBookmarkStatusIcon(renderer, bookmarkX, bottomTextY + 5);
     } else if (sb.hasTopTextLane()) {
@@ -1162,7 +1162,7 @@ void BaseTheme::drawModularStatusBar(GfxRenderer& renderer, const StatusBarConte
               ? (sb.progressBarHeightPx + 4)
               : 0;
       const int topTextY =
-          orientedMarginTop + ctx.paddingTop + topProgressOffset + 4 + BoardConfig::ACTIVE.statusBarOffsetY;
+          orientedMarginTop + ctx.paddingTop + topProgressOffset + 4 + UITheme::getStatusBarOffsetY(renderer);
       const int bookmarkX = leftClusterX + (topLeftWidth > 0 ? (topLeftWidth + 8) : 0);
       drawBookmarkStatusIcon(renderer, bookmarkX, topTextY + 5);
     }
