@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-Generate the XMarginalia mark: the on-device 1-bit bitmap and the vector beside it.
+Generate the XSlate mark: the on-device 1-bit bitmap and the vector beside it.
 
-docs/identity.md fixes the mark as corner brackets around a screen, and fixes
+docs/identity.md fixes the mark as a diagonal split portrait slate, and fixes
 site/assets/logo.svg as the drawing of record. This script is that same shape
 expressed once, at the size the panel wants, so the device and the page cannot
 drift apart by hand-editing.
@@ -15,10 +15,9 @@ It emits:
   src/images/Logo120.png the same pixels as RGBA, which is what the user guide
                          cover is built from (scripts/generate_userguide_epub.py)
 
-Everything here is axis-aligned, so it is rasterised exactly rather than
-thresholded from an anti-aliased render. That is deliberate: the panel is 1-bit
-and a rasteriser's grey edge has nowhere to go. It also means the script needs
-no PIL and no cairosvg, neither of which is installed anywhere in this project.
+Everything geometric here is rasterised directly on the 120x120 1-bit grid
+without anti-aliased grey edges. It uses only the Python standard library so no
+external imaging package is required in CI or host tests.
 
 Usage: python3 scripts/generate_logo.py [--check]
        --check exits non-zero if the files on disk are not what this would write
@@ -31,83 +30,56 @@ import zlib
 
 SIZE = 120
 
-# The mark, in device pixels. site/assets/logo.svg draws it on a 32-unit
-# viewBox; every number below is that drawing at 3.75x, rounded to whole pixels
-# so no edge lands mid-pixel.
-STROKE = 10  # 2.6 units
-INSET = 5  # 2.6 units of centreline, minus half the stroke
-ARM = 39  # 10.4 units: the 7.8 run plus a half stroke at BOTH ends --
-          # the outer edge and the square linecap. Getting this wrong by one
-          # half-stroke makes the device brackets stubbier than the site's.
-PAGE_X0 = 28
-PAGE_X1 = 71  # exclusive
-PAGE_Y0 = 28
-PAGE_Y1 = 92  # exclusive
-PAGE_RADIUS = 6
+# B5 Diagonal Split Slate on a 120x120 grid (outer frame 20..100 x 12..108).
+FRAME_X0 = 20
+FRAME_Y0 = 12
+FRAME_X1 = 100
+FRAME_Y1 = 108
+OUTER_RADIUS = 12
 
-PAGE_CUTOUTS = (
-    (37, 41, 62, 49),
-    (37, 56, 62, 64),
-    (37, 71, 56, 79),
-)
+INNER_X0 = 29
+INNER_Y0 = 21
+INNER_X1 = 91
+INNER_Y1 = 99
+INNER_RADIUS = 5
 
-NOTE_X_CX = 90.5
-NOTE_X_CY = 44.5
-NOTE_X_HALF_ALONG = 10.076
-NOTE_X_HALF_STROKE = 4.3125
-INV_SQRT2 = 0.7071067811865476
+# Diagonal split d = (x + 0.5 - 60) + (y + 0.5 - 60):
+#   upper-left ink for d <= 0 except the white bevel gap -16.5 <= d < -8.5.
+BEVEL_LOW = -16.5
+BEVEL_HIGH = -8.5
 
-NOTE_BARS = (
-    (83, 64, 99, 72),
-    (83, 79, 94, 87),
-)
+ACCENT_X0 = 71
+ACCENT_Y0 = 79
+ACCENT_X1 = 83
+ACCENT_Y1 = 91
+ACCENT_RADIUS = 2
 
 
-def rects():
-    """The axis-aligned brackets and margin bars as half-open rectangles."""
-    out = []
-    near = INSET
-    far = SIZE - INSET - STROKE  # left edge of the right-hand stroke
-    for x_corner in (near, far):
-        for y_corner in (near, far):
-            # The arm runs away from the corner, back towards the middle.
-            x_arm = x_corner if x_corner == near else x_corner + STROKE - ARM
-            y_arm = y_corner if y_corner == near else y_corner + STROKE - ARM
-            # horizontal arm
-            out.append((x_arm, y_corner, x_arm + ARM, y_corner + STROKE))
-            # vertical arm
-            out.append((x_corner, y_arm, x_corner + STROKE, y_arm + ARM))
-    out.extend(NOTE_BARS)
-    return out
+def in_rounded_rect(x, y, x0, y0, x1, y1, r):
+    if not (x0 <= x < x1 and y0 <= y < y1):
+        return False
+    if r <= 0:
+        return True
+    dx = min(x - x0, x1 - 1 - x)
+    dy = min(y - y0, y1 - 1 - y)
+    if dx < r and dy < r:
+        ox, oy = (r - 0.5) - dx, (r - 0.5) - dy
+        return ox * ox + oy * oy <= r * r
+    return True
 
 
 def is_ink(x, y):
-    """True where the mark is black."""
-    for x0, y0, x1, y1 in rects():
-        if x0 <= x < x1 and y0 <= y < y1:
-            return True
-    # The left reading page block with rounded corners and text cutouts.
-    if PAGE_X0 <= x < PAGE_X1 and PAGE_Y0 <= y < PAGE_Y1:
-        for cx0, cy0, cx1, cy1 in PAGE_CUTOUTS:
-            if cx0 <= x < cx1 and cy0 <= y < cy1:
+    """True where the B5 Diagonal Split Slate mark is black."""
+    if not in_rounded_rect(x, y, FRAME_X0, FRAME_Y0, FRAME_X1, FRAME_Y1, OUTER_RADIUS):
+        return False
+    if in_rounded_rect(x, y, INNER_X0, INNER_Y0, INNER_X1, INNER_Y1, INNER_RADIUS):
+        d = (x + 0.5 - 60.0) + (y + 0.5 - 60.0)
+        if d <= 0.0:
+            if BEVEL_LOW <= d < BEVEL_HIGH:
                 return False
-        r = PAGE_RADIUS
-        dx = min(x - PAGE_X0, PAGE_X1 - 1 - x)
-        dy = min(y - PAGE_Y0, PAGE_Y1 - 1 - y)
-        if dx < r and dy < r:
-            ox, oy = (r - 0.5) - dx, (r - 0.5) - dy
-            return ox * ox + oy * oy <= r * r
-        return True
-    # The right-margin X callout mark (square-capped 45-degree strokes).
-    dx = (x + 0.5) - NOTE_X_CX
-    dy = (y + 0.5) - NOTE_X_CY
-    along = abs(dx + dy) * INV_SQRT2
-    perp = abs(dx - dy) * INV_SQRT2
-    if (along <= NOTE_X_HALF_ALONG + NOTE_X_HALF_STROKE and perp <= NOTE_X_HALF_STROKE) or (
-        perp <= NOTE_X_HALF_ALONG + NOTE_X_HALF_STROKE and along <= NOTE_X_HALF_STROKE
-    ):
-        return True
-    return False
+            return True
+        return in_rounded_rect(x, y, ACCENT_X0, ACCENT_Y0, ACCENT_X1, ACCENT_Y1, ACCENT_RADIUS)
+    return True
 
 
 def header():
@@ -129,7 +101,7 @@ def header():
             packed.append(byte)
 
     out = "#pragma once\n#include <cstdint>\n\n"
-    out += "// The XMarginalia mark: corner brackets around a screen (docs/identity.md).\n"
+    out += "// The XSlate mark: diagonal split slate (docs/identity.md).\n"
     out += "// Generated by scripts/generate_logo.py -- edit the script, not this file.\n"
     out += f"// Image dimensions: {SIZE}x{SIZE}\n"
     # Formatted the way clang-format would leave it: no trailing space at a line
@@ -143,20 +115,8 @@ def header():
 
 
 def svg():
-    near, far = INSET, SIZE - INSET - STROKE
-    half = STROKE / 2
-    paths = []
-    for x_corner, xdir in ((near, 1), (far, -1)):
-        for y_corner, ydir in ((near, 1), (far, -1)):
-            cx = x_corner + half
-            cy = y_corner + half
-            run = ARM - STROKE
-            paths.append(
-                f'    <path d="M{cx:g} {cy + ydir * run:g}V{cy:g}h{xdir * run:g}" />'
-            )
-    body = "\n".join(paths)
-    return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {SIZE} {SIZE}" role="img" aria-label="XMarginalia">
-  <title>XMarginalia</title>
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {SIZE} {SIZE}" role="img" aria-label="XSlate">
+  <title>XSlate</title>
   <!--
     The same mark as site/assets/logo.svg, drawn at the size the device panel
     uses so the vector and the 1-bit bitmap beside it are the one shape.
@@ -165,14 +125,10 @@ def svg():
     remember that site/assets/logo.svg and site/assets/favicon.svg carry the
     same shape off the device -- change one and change the others.
   -->
-  <g fill="none" stroke="currentColor" stroke-width="{STROKE}" stroke-linecap="square">
-{body}
-  </g>
-  <path fill-rule="evenodd" fill="currentColor" d="M34 28H65A6 6 0 0 1 71 34V86A6 6 0 0 1 65 92H34A6 6 0 0 1 28 86V34A6 6 0 0 1 34 28ZM37 41H62V49H37ZM37 56H62V64H37ZM37 71H56V79H37Z" />
-  <g fill="none" stroke="currentColor" stroke-linecap="square">
-    <path d="M83.5 37.5L97.5 51.5M97.5 37.5L83.5 51.5" stroke-width="8.6" />
-    <path d="M83 68H99M83 83H94" stroke-width="8" />
-  </g>
+  <path fill-rule="evenodd" fill="currentColor" d="M32 12H88A12 12 0 0 1 100 24V96A12 12 0 0 1 88 108H32A12 12 0 0 1 20 96V24A12 12 0 0 1 32 12ZM34 21A5 5 0 0 0 29 26V94A5 5 0 0 0 34 99H86A5 5 0 0 0 91 94V26A5 5 0 0 0 86 21Z" />
+  <path fill="currentColor" d="M29 26A5 5 0 0 1 34 21H82.5L29 74.5Z" />
+  <path fill="currentColor" d="M29 82.5L89.28 22.22A5 5 0 0 1 91 26V29L29 91Z" />
+  <rect x="71" y="79" width="12" height="12" rx="2" fill="currentColor" />
 </svg>
 """
 

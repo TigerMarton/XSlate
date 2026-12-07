@@ -145,31 +145,24 @@ sentence where a button gets three words, but it may not become a brochure.
 
 ## The mark
 
-Corner brackets around a screen. See `site/assets/logo.svg`, and
-`scripts/generate_logo.py` for the version the device draws.
+A portrait e-ink slate divided diagonally between solid ink and crisp e-paper white,
+with a parallel bevel gap and lower-right accent square (**Diagonal Split Slate**).
+See `site/assets/logo.svg`, and `scripts/generate_logo.py` for the version the device
+draws.
 
-The brackets are the one shape this fork invented rather than inherited: they
-frame the chess board, the mini board on its menu, and every Toybox panel. That
-makes the mark the same material as everything else here, which is the only kind
-of ornament this document allows.
-
-It also has to survive being 16px in a browser tab. Four right angles and a
-solid block have no detail to lose, and unlike a pair of overlapping rectangles
-it does not collide with the copy/duplicate glyph every desktop already ships.
-Four alternatives were drawn and rejected on exactly those two grounds: a pair
-of panels side by side (reads as an open book, which is upstream's idea, not
-ours), overlapping panels (the duplicate icon), the band over shelf rows (a
-hamburger, small), and a pixel C monogram -- the last one only because it says
-nothing about a device, and it is what to reach for if the mark ever has to live
-off a screen.
+*(Upstream CrossPlay originally established a corner-brackets frame mark for this
+pipeline; XSlate adopts the Diagonal Split Slate while keeping the same single-ink
+vector + 1-bit pixel parity contract.)*
 
 ### Where the mark lives
 
-Off the device, two files carry it by hand. `site/assets/logo.svg` keeps
+Off the device, three site files carry it: `site/assets/logo.svg` keeps
 `currentColor` and is inlined in the page so the theme toggle moves it;
-`site/assets/favicon.svg` resolves the colour with a `prefers-color-scheme`
-rule, because a favicon renders alone and `currentColor` would come out black
-against a dark tab strip. One shape, two files: change one and change the other.
+`site/assets/logo-dark.svg` resolves light ink directly; and
+`site/assets/favicon.svg` (paired with `src/network/html/assets/crosspoint-icon.svg`)
+resolves the colour with a `prefers-color-scheme` rule, because a favicon renders
+alone and `currentColor` would come out black against a dark tab strip. Keep all
+vectors synchronized with `scripts/generate_logo.py`.
 
 On the device it is the boot screen and the sleep screen, which is where most
 people meet it. Those are generated rather than drawn, by
@@ -182,12 +175,12 @@ says nothing about whether your change is in the tree.
 
 Two details that cost time if rediscovered. The array is stored a quarter turn
 from how it is seen (`stored(a, b)` is `visible(H-1-b, a)`), and `1` is WHITE,
-so the mark itself is the zeroes. And it is rasterised from exact rectangles
-rather than rendered and thresholded: every edge is axis-aligned, the panel is
-1-bit, and an anti-aliased grey edge has nowhere to go. That also means the
-script needs neither PIL nor cairosvg, neither of which is installed here.
+so the mark itself is the zeroes. And it is rasterised directly on the 1-bit grid
+rather than rendered and thresholded: the panel is 1-bit, and an anti-aliased grey
+edge has nowhere to go. That also means the script needs only the Python standard
+library (neither PIL nor cairosvg).
 
-`host-tests/brand/` fails if the generated files stop matching the script.
+`host-tests/brand/` fails if the generated files stop matching the script or the site SVGs drift.
 
 # CrossPlay: the identity, on the device and off it
 

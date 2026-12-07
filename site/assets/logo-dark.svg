@@ -1,18 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="XMarginalia">
-  <title>XMarginalia</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="XSlate">
+  <title>XSlate</title>
   <!--
-    The same mark as logo.svg, with the ink colour resolved light instead of
+    The same shape as logo.svg, with the ink colour resolved light instead of
     inherited. Keep the geometry identical to logo.svg.
   -->
-  <g fill="none" stroke="#f2f1ec" stroke-width="2.6" stroke-linecap="square">
-    <path d="M2.6 10.4V2.6h7.8" />
-    <path d="M29.4 10.4V2.6h-7.8" />
-    <path d="M2.6 21.6v7.8h7.8" />
-    <path d="M29.4 21.6v7.8h-7.8" />
-  </g>
-  <path fill-rule="evenodd" fill="#f2f1ec" d="M9 7.5H17.5A1.5 1.5 0 0 1 19 9V23A1.5 1.5 0 0 1 17.5 24.5H9A1.5 1.5 0 0 1 7.5 23V9A1.5 1.5 0 0 1 9 7.5ZM10 11H16.5V13H10ZM10 15H16.5V17H10ZM10 19H14.8V21H10Z" />
-  <g fill="none" stroke="#f2f1ec" stroke-linecap="square">
-    <path d="M22.2 10L26 13.8M26 10L22.2 13.8" stroke-width="2.3" />
-    <path d="M22.2 18.2H26.2M22.2 22H25" stroke-width="2.1" />
-  </g>
+  <path fill-rule="evenodd" fill="#f2f1ec" d="M8.533 3.2H23.467A3.2 3.2 0 0 1 26.667 6.4V25.6A3.2 3.2 0 0 1 23.467 28.8H8.533A3.2 3.2 0 0 1 5.333 25.6V6.4A3.2 3.2 0 0 1 8.533 3.2ZM9.067 5.6A1.333 1.333 0 0 0 7.733 6.933V25.067A1.333 1.333 0 0 0 9.067 26.4H22.933A1.333 1.333 0 0 0 24.267 25.067V6.933A1.333 1.333 0 0 0 22.933 5.6Z" />
+  <path fill="#f2f1ec" d="M7.733 6.933A1.333 1.333 0 0 1 9.067 5.6H22L7.733 19.867Z" />
+  <path fill="#f2f1ec" d="M7.733 22L23.808 5.925A1.333 1.333 0 0 1 24.267 6.933V7.733L7.733 24.267Z" />
+  <rect x="18.933" y="21.067" width="3.2" height="3.2" rx="0.533" fill="#f2f1ec" />
 </svg>
