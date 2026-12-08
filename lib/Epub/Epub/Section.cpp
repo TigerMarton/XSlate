@@ -87,7 +87,8 @@ namespace {
 // v77: Book-embedded @font-face fonts (publisherFonts joins the header).
 // v78: Tune Focus Reading bold prefixes by word length.
 // v79: text-transform changes the stored text.
-constexpr uint8_t SECTION_FILE_VERSION = 79;
+// v80: Keep closing punctuation attached after explicit hyphens and em dashes.
+constexpr uint8_t SECTION_FILE_VERSION = 80;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects
