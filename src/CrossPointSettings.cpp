@@ -469,6 +469,10 @@ void CrossPointSettings::clearSdFontFamily() {
   saveToFile();
 }
 
+int CrossPointSettings::getReaderFontId(const uint8_t pointSize) const {
+  return getReaderFontIdFor(sdFontFamilyName, pointSize);
+}
+
 int CrossPointSettings::getReaderFontIdFor(const char* sdFamily, const uint8_t pointSize) const {
   // Check SD card font first
   if (sdFamily && sdFamily[0] != '\0' && sdFontIdResolver) {
