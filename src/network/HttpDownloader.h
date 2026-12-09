@@ -74,6 +74,13 @@ class HttpDownloader {
   static bool lastAnswerRedirected();
 
   /**
+   * Content-Disposition header of the last downloadToFile() response whose
+   * body arrived, or "" when the server sent none. Like lastStatus(), valid
+   * until the next request.
+   */
+  static const std::string& lastContentDisposition();
+
+  /**
    * Fetch text content from a URL with optional credentials. `headers` are
    * added to the request, as for downloadToFile().
    */
