@@ -10,6 +10,7 @@
 #include <esp_sleep.h>
 
 #include <algorithm>
+#include <atomic>
 #if FREEINK_DEVICE_LILYGO
 #include <BoardT5S3.h>
 #endif
@@ -99,6 +100,27 @@ HalGPIO::DeviceType detectDeviceTypeWithFingerprint() {
 
 }  // namespace
 
+// Touch controllers whose INT pulses while a report is pending: GT911 (unless the
+// INT-wake build owns the pin as a level wake source) and the Picco TMA525C.
+#define CROSSPOINT_TOUCH_EDGE_LATCH ((FREEINK_TOUCH_GT911 && !FREEINK_GT911_INT_WAKE) || FREEINK_TOUCH_TMA525C)
+
+#if CROSSPOINT_TOUCH_EDGE_LATCH
+namespace {
+// Set by the ISR, cleared by consumeTouchEdge() in one atomic exchange so an
+// edge arriving between the read and the clear is never lost.
+std::atomic<bool> s_touchEdge{false};
+void IRAM_ATTR onTouchEdge() { s_touchEdge.store(true, std::memory_order_relaxed); }
+}  // namespace
+#endif
+
+bool HalGPIO::consumeTouchEdge() {
+#if CROSSPOINT_TOUCH_EDGE_LATCH
+  return s_touchEdge.exchange(false, std::memory_order_relaxed);
+#else
+  return false;
+#endif
+}
+
 void HalGPIO::begin() {
 #if FREEINK_MCU_C3
   _deviceType = detectDeviceTypeWithFingerprint();
@@ -137,6 +159,23 @@ void HalGPIO::begin() {
   if (BoardConfig::hasTouch() && !inputMgr.hasTouch()) {
     LOG_ERR("GPIO", "touch controller did not answer; taps will do nothing on this boot");
   }
+#if CROSSPOINT_TOUCH_EDGE_LATCH
+  // Latch the touch INT edge so the idle loop can end its sleep slice on a
+  // touch (consumeTouchEdge), as it does on a button.
+  {
+    const auto controller = BoardConfig::ACTIVE.touch.controller;
+    bool latch = false;
+#if FREEINK_TOUCH_GT911 && !FREEINK_GT911_INT_WAKE
+    latch |= controller == BoardConfig::TouchController::Gt911;
+#endif
+#if FREEINK_TOUCH_TMA525C
+    latch |= controller == BoardConfig::TouchController::Tma525c;
+#endif
+    if (latch && inputMgr.hasTouch() && BoardConfig::ACTIVE.touch.irq >= 0) {
+      attachInterrupt(digitalPinToInterrupt(BoardConfig::ACTIVE.touch.irq), onTouchEdge, CHANGE);
+    }
+  }
+#endif
 #if FREEINK_DEVICE_LILYGO
   // T5S3 IO48 key sits behind the PCA9535 expander. Mirrors BoardT5S3::begin(), which also
   // re-inits I2C/SPI and is unsafe to call here. inputMgr.begin() has started Wire.
