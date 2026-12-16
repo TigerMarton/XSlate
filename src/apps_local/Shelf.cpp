@@ -41,6 +41,7 @@
 #include "sudoku/SudokuActivity.h"
 #include "tabletop/TabletopActivity.h"
 #include "toybattle/ToyBattleActivity.h"
+#include "traintracks/TrainTracksActivity.h"
 #include "trivia/TriviaActivity.h"
 #include "ui/ToyboxIcons.h"
 #include "underhand/UnderhandActivity.h"
@@ -84,6 +85,7 @@ constexpr shelf::Item kGames[] = {
     {"WORDLE", &icon_wordle_32, &WordleActivity::create},
     {"TABLETOP", &icon_tabletop_32, &TabletopActivity::create},
     {"EINKBOY", &icon_einkboy_32, &EinkBoyActivity::create, true},
+    {"TRAIN TRACKS", &icon_traintracks_32, &TrainTracksActivity::create},
 };
 constexpr shelf::Item kApps[] = {
     {"STUDY", &icon_study_32, &StudyActivity::create},
