@@ -89,7 +89,8 @@ namespace {
 // v79: text-transform changes the stored text.
 // v80: Keep closing punctuation attached after explicit hyphens and em dashes.
 // v81: Small caps measure with a smaller font size when one exists.
-constexpr uint8_t SECTION_FILE_VERSION = 81;
+// v82: Support final shaping of Arabic ae (U+06D5).
+constexpr uint8_t SECTION_FILE_VERSION = 82;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects
