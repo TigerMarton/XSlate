@@ -59,7 +59,7 @@ void UsbDriveActivity::loop() {
 #if FREEINK_DEVICE_PICCO && !defined(SIMULATOR)
   // TinyUSB can remain mounted after unplugging a battery-powered S3.
   // Suspend alone also happens on a sleeping host; check the input rail instead.
-  const bool hostOwnsStorage = state == State::Connected || state == State::Accessed;
+  const bool hostOwnsStorage = (state == State::Connected);
   if (!forcedDisconnectRequested && (state == State::WaitingForHost || hostOwnsStorage)) {
     const auto now = static_cast<uint32_t>(millis());
     if (unplugDetector.sampleDue(now)) {

@@ -52,9 +52,7 @@ void EpdFont::getTextBounds(const char* string, const int startX, const int star
 
     if (!isCombining && prevCp != 0) {
       const auto kernFP =
-          isShaped || shaping::isGlyphToken(prevCp) || face != fontForCodepoint(prevCp, fallback, omitMissing)
-              ? 0
-              : face->getKerning(prevCp, cp);  // 4.4 kern
+          face != fontForCodepoint(prevCp, fallback, omitMissing) ? 0 : face->getKerning(prevCp, cp);  // 4.4 kern
       lastBaseX += fp4::toPixel(prevAdvanceFP + kernFP);
     }
 
