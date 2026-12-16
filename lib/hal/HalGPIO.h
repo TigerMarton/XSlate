@@ -160,6 +160,10 @@ class HalGPIO {
   // Check if USB is connected
   bool isUsbConnected() const;
 
+#if FREEINK_DEVICE_PICCO && !defined(SIMULATOR)
+  // Charger input rail only: an unknown reading is not a disconnect.
+  bool readUsbInputPower(bool& present) const;
+#endif
   // Whether a cold boot with no USB detected can be trusted to mean a held
   // power button (Xteink-style button-energized rail with reliable USB
   // detection). When false, cold boots always proceed to a normal boot.

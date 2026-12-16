@@ -1,6 +1,7 @@
 #include "UsbDriveActivity.h"
 
 #include <Arduino.h>
+#include <HalGPIO.h>
 #include <HalStorage.h>
 #include <I18n.h>
 
@@ -13,6 +14,9 @@ namespace fui = freeink::ui;
 
 void UsbDriveActivity::onEnter() {
   Activity::onEnter();
+#if FREEINK_DEVICE_PICCO && !defined(SIMULATOR)
+  unplugDetector = {};
+#endif
   {
     RenderLock lock;
     sdFontSystem.releaseForStorage(renderer);
@@ -52,6 +56,23 @@ void UsbDriveActivity::loop() {
     }
   }
 
+#if FREEINK_DEVICE_PICCO && !defined(SIMULATOR)
+  // TinyUSB can remain mounted after unplugging a battery-powered S3.
+  // Suspend alone also happens on a sleeping host; check the input rail instead.
+  const bool hostOwnsStorage = state == State::Connected || state == State::Accessed;
+  if (!forcedDisconnectRequested && (state == State::WaitingForHost || hostOwnsStorage)) {
+    const auto now = static_cast<uint32_t>(millis());
+    if (unplugDetector.sampleDue(now)) {
+      bool present = false;
+      const bool known = gpio.readUsbInputPower(present);
+      if (unplugDetector.observe(now, known, present) && hostOwnsStorage) {
+        LOG_INF("USB", "USB Drive cable removed; draining storage");
+        restartToHome();
+        return;
+      }
+    }
+  }
+#endif
   // A battery-powered USB device may stay mounted after cable removal. End
   // sustained suspend sessions too; host sleep intentionally has the same policy.
   if (state == State::Connected && Storage.usbDriveHostSuspended()) {

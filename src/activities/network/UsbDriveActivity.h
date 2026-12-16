@@ -3,6 +3,9 @@
 #include <HalStorage.h>
 
 #include "activities/Activity.h"
+#if FREEINK_DEVICE_PICCO && !defined(SIMULATOR)
+#include "UsbDriveUnplugDetector.h"
+#endif
 #include "components/UiAppHost.h"
 
 class UsbDriveActivity final : public Activity, private UiAppHost {
@@ -39,4 +42,7 @@ class UsbDriveActivity final : public Activity, private UiAppHost {
   unsigned long startFailureStartedAt = 0;
   unsigned long forcedDisconnectRequestedAt = 0;
   unsigned long hostSuspendStartedAt = 0;
+#if FREEINK_DEVICE_PICCO && !defined(SIMULATOR)
+  UsbDriveUnplugDetector unplugDetector;
+#endif
 };
