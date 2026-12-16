@@ -62,6 +62,7 @@ struct WifiSelectionActivity {
   size_t realNetworkCount = 0;
   size_t selectedNetworkIndex = 0;
   bool autoConnecting = false;
+  std::string autoConnectError;
   bool manualNetworkListRequested = false;
   ListNav listNav;
   int resultsProcessed = 0;
