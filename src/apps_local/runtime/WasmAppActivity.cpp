@@ -25,7 +25,7 @@
 #include "../Shelf.h"
 #include "../link/LinkRadio.h"
 #include "../link/LinkSession.h"
-#include "../player/PlayerIdentity.h"
+#include "../player/PlayerName.h"
 #include "../ui/Toybox.h"
 #include "../ui/ToyboxFonts.h"
 #include "../ui/ToyboxSeed.h"
