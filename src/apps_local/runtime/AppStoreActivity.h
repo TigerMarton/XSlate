@@ -29,7 +29,7 @@ class AppStoreActivity final : public Activity {
   void render(RenderLock&& lock) override;
 
  private:
-  enum class View : uint8_t { List, Detail, Search, Busy, Message };
+  enum class View : uint8_t { List, Detail, Search, Menu, Busy, Message };
 
   struct CatalogEntry {
     std::string id;
@@ -63,9 +63,14 @@ class AppStoreActivity final : public Activity {
   void fetchCatalog();
   bool parseCatalogFile(const char* path);
   void installSelected();
+  bool installPackageByIndex(int idx, std::string& errOut);
+  void startBatchInstall(const std::vector<int>& indices);
+  void stepBatchInstall();
   void uninstallSelected();
 
   std::vector<int> filteredIndices() const;
+  bool isMultiSelected(int catalogIdx) const;
+  void toggleMultiSelect(int catalogIdx);
   int listRowsPerPage(int sh, int itemCount) const;
   void stepPage(int delta);
   void clampSelection();
@@ -74,6 +79,7 @@ class AppStoreActivity final : public Activity {
   void renderTabs(int sw) const;
   void renderList(int sw, int sh) const;
   void renderSearch(int sw, int sh);
+  void renderMenu(int sw, int sh) const;
   void renderDetail(int sw, int sh) const;
   void renderStatus(int sw, int sh, const char* heading, const char* body, bool showRetry) const;
   bool handleTouch(int x, int y);
@@ -83,12 +89,20 @@ class AppStoreActivity final : public Activity {
   View view_ = View::Busy;
   bool pendingFetch_ = false;
   bool pendingInstall_ = false;
+  bool pendingBatchStep_ = false;
+  bool batchCancel_ = false;
+  bool multiSelect_ = false;
   bool wifiChecked_ = false;
   bool deepClean_ = true;
   bool leaveRequested_ = false;
 
   int selectedRow_ = 0;
   int detailIdx_ = -1;
+  std::vector<int> multiSelected_;
+  std::vector<int> batchQueue_;
+  size_t batchPos_ = 0;
+  int batchOk_ = 0;
+  int batchFailed_ = 0;
   std::string searchQuery_;
   bool searchSymbols_ = false;
   bool kbReady_ = false;

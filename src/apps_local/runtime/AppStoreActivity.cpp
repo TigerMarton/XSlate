@@ -219,43 +219,44 @@ void AppStoreActivity::fetchCatalog() {
   requestUpdate();
 }
 
-void AppStoreActivity::installSelected() {
-  if (detailIdx_ < 0 || static_cast<size_t>(detailIdx_) >= catalog_.size()) return;
-  const CatalogEntry& pkg = catalog_[detailIdx_];
-
+bool AppStoreActivity::installPackageByIndex(const int idx, std::string& errOut) {
+  if (idx < 0 || static_cast<size_t>(idx) >= catalog_.size()) {
+    errOut = "INVALID PACKAGE.";
+    return false;
+  }
+  const CatalogEntry& pkg = catalog_[idx];
   if (pkg.abi > xapp::kSupportedAbiVersion) {
-    view_ = View::Message;
-    msgTitle_ = "UPDATE FIRMWARE";
-    msgBody_ = "THIS PACKAGE REQUIRES A NEWER XSLATE VERSION.";
-    deepClean_ = true;
-    requestUpdate();
-    return;
+    errOut = "REQUIRES NEWER XSLATE FIRMWARE.";
+    return false;
   }
 
   Storage.remove(kDownloadTmpPath);
   const auto err = HttpDownloader::downloadToFile(pkg.downloadUrl, kDownloadTmpPath);
   if (err != HttpDownloader::OK) {
-    view_ = View::Message;
-    msgTitle_ = "DOWNLOAD FAILED";
-    msgBody_ = "COULD NOT DOWNLOAD PACKAGE FROM GITHUB.";
-    deepClean_ = true;
-    requestUpdate();
-    return;
+    errOut = "COULD NOT DOWNLOAD PACKAGE FROM GITHUB.";
+    return false;
   }
 
   if (!pkg.sha256.empty() && !xapp::verifyFileSha256(kDownloadTmpPath, pkg.sha256)) {
     Storage.remove(kDownloadTmpPath);
-    view_ = View::Message;
-    msgTitle_ = "CHECKSUM ERROR";
-    msgBody_ = "SHA-256 VERIFICATION FAILED. INSTALL ABORTED.";
-    deepClean_ = true;
-    requestUpdate();
-    return;
+    errOut = "SHA-256 VERIFICATION FAILED.";
+    return false;
   }
 
   const bool ok = xapp::installXappZip(kDownloadTmpPath);
   Storage.remove(kDownloadTmpPath);
-  if (ok) {
+  if (!ok) {
+    errOut = "COULD NOT EXTRACT .XAPP TO SD CARD.";
+    return false;
+  }
+  return true;
+}
+
+void AppStoreActivity::installSelected() {
+  if (detailIdx_ < 0 || static_cast<size_t>(detailIdx_) >= catalog_.size()) return;
+  const CatalogEntry& pkg = catalog_[detailIdx_];
+  std::string errMsg;
+  if (installPackageByIndex(detailIdx_, errMsg)) {
     loadInstalledCache();
     shelf::refreshInstalledApps();
     view_ = View::Message;
@@ -264,9 +265,81 @@ void AppStoreActivity::installSelected() {
   } else {
     view_ = View::Message;
     msgTitle_ = "INSTALL FAILED";
-    msgBody_ = "COULD NOT EXTRACT .XAPP ARCHIVE TO SD CARD.";
+    msgBody_ = errMsg;
   }
   deepClean_ = true;
+  requestUpdate();
+}
+
+void AppStoreActivity::startBatchInstall(const std::vector<int>& indices) {
+  if (indices.empty()) {
+    view_ = View::Message;
+    msgTitle_ = "UP TO DATE";
+    msgBody_ = "ALL SELECTED PACKAGES ARE ALREADY INSTALLED.";
+    deepClean_ = true;
+    requestUpdate();
+    return;
+  }
+  batchQueue_ = indices;
+  batchPos_ = 0;
+  batchOk_ = 0;
+  batchFailed_ = 0;
+  batchCancel_ = false;
+  multiSelect_ = false;
+  multiSelected_.clear();
+  view_ = View::Busy;
+  const auto& first = catalog_[batchQueue_[0]];
+  char msg[80];
+  std::snprintf(msg, sizeof(msg), "INSTALLING 1/%u: %s...", static_cast<unsigned>(batchQueue_.size()),
+                first.name.c_str());
+  busyText_ = msg;
+  pendingBatchStep_ = true;
+  deepClean_ = true;
+  requestUpdate();
+}
+
+void AppStoreActivity::stepBatchInstall() {
+  if (batchCancel_ || batchPos_ >= batchQueue_.size()) {
+    loadInstalledCache();
+    shelf::refreshInstalledApps();
+    const bool cancelled = batchCancel_;
+    batchQueue_.clear();
+    batchCancel_ = false;
+    view_ = View::Message;
+    msgTitle_ = cancelled ? "BATCH CANCELLED" : (batchFailed_ == 0 ? "ALL INSTALLED!" : "BATCH COMPLETE");
+    char body[96];
+    if (batchFailed_ == 0) {
+      std::snprintf(body, sizeof(body), "INSTALLED %d PACKAGE%s TO SD CARD.", batchOk_, batchOk_ == 1 ? "" : "S");
+    } else {
+      std::snprintf(body, sizeof(body), "INSTALLED %d, FAILED %d.", batchOk_, batchFailed_);
+    }
+    msgBody_ = body;
+    deepClean_ = true;
+    requestUpdate();
+    return;
+  }
+
+  std::string err;
+  if (installPackageByIndex(batchQueue_[batchPos_], err)) {
+    batchOk_++;
+  } else {
+    batchFailed_++;
+    LOG_ERR(kLogTag, "Batch install failed for idx %d: %s", batchQueue_[batchPos_], err.c_str());
+  }
+  batchPos_++;
+
+  if (batchCancel_ || batchPos_ >= batchQueue_.size()) {
+    // Finish on next step immediately so summary screen renders cleanly
+    stepBatchInstall();
+    return;
+  }
+
+  const auto& next = catalog_[batchQueue_[batchPos_]];
+  char msg[80];
+  std::snprintf(msg, sizeof(msg), "INSTALLING %u/%u: %s...", static_cast<unsigned>(batchPos_ + 1),
+                static_cast<unsigned>(batchQueue_.size()), next.name.c_str());
+  busyText_ = msg;
+  pendingBatchStep_ = true;
   requestUpdate();
 }
 
@@ -328,6 +401,19 @@ void AppStoreActivity::stepPage(const int delta) {
   const int nextPage = (curPage + delta + pageCount) % pageCount;
   selectedRow_ = nextPage * perPage;
   requestUpdate();
+}
+
+bool AppStoreActivity::isMultiSelected(const int catalogIdx) const {
+  return std::find(multiSelected_.begin(), multiSelected_.end(), catalogIdx) != multiSelected_.end();
+}
+
+void AppStoreActivity::toggleMultiSelect(const int catalogIdx) {
+  auto it = std::find(multiSelected_.begin(), multiSelected_.end(), catalogIdx);
+  if (it != multiSelected_.end()) {
+    multiSelected_.erase(it);
+  } else {
+    multiSelected_.push_back(catalogIdx);
+  }
 }
 
 void AppStoreActivity::clampSelection() {
@@ -402,20 +488,35 @@ void AppStoreActivity::renderList(const int sw, const int sh) const {
     const int start = page * perPage;
     const int end = std::min(itemCount, start + perPage);
     for (int r = start; r < end; ++r) {
-      const auto& pkg = catalog_[items[r]];
+      const int catIdx = items[r];
+      const auto& pkg = catalog_[catIdx];
       const int y = listTop + (r - start) * (kRowH + 8);
-      const bool sel = (r == selectedRow_);
+      const bool checked = multiSelect_ && isMultiSelected(catIdx);
+      const bool sel = multiSelect_ ? checked : (r == selectedRow_);
       if (sel) {
         renderer.fillRect(kMargin, y, full, kRowH, true);
       } else {
         renderer.drawRect(kMargin, y, full, kRowH, 2, true);
       }
 
+      int textX = kMargin + 14;
+      if (multiSelect_) {
+        const int bx = kMargin + 14;
+        const int by = y + (kRowH - 28) / 2;
+        if (checked) {
+          renderer.fillRect(bx, by, 28, 28, false);
+          toybox::drawCapsCentered(renderer, toybox::kTileFontId, bx + 7, by, 28, "X", true);
+        } else {
+          renderer.drawRect(bx, by, 28, 28, 2, true);
+        }
+        textX = bx + 40;
+      }
+
       // Title + version
-      toybox::drawCapsCentered(renderer, toybox::kUiFontId, kMargin + 14, y + 6, 34, pkg.name.c_str(), !sel);
+      toybox::drawCapsCentered(renderer, toybox::kUiFontId, textX, y + 6, 34, pkg.name.c_str(), !sel);
       char sub[48];
       std::snprintf(sub, sizeof(sub), "V%s  %s", pkg.version.c_str(), pkg.author.c_str());
-      toybox::drawCapsCentered(renderer, toybox::kTileFontId, kMargin + 14, y + 40, 24, sub, !sel);
+      toybox::drawCapsCentered(renderer, toybox::kTileFontId, textX, y + 40, 24, sub, !sel);
 
       // Right badge: INSTALLED / UPDATE / size
       const auto* inst = findInstalled(pkg.id, pkg.category);
@@ -454,10 +555,55 @@ void AppStoreActivity::renderList(const int sw, const int sh) const {
     }
   }
 
-  // Footer: REFRESH | BACK
+  // Footer: MENU | BACK  (or INSTALL (N) | CANCEL in multi-select mode)
   const int half = (full - kGap) / 2;
-  drawButton({kMargin, fy, half, kFooterH}, "REFRESH", false, toybox::kUiFontId);
-  drawButton({kMargin + half + kGap, fy, half, kFooterH}, "BACK", true, toybox::kUiFontId);
+  if (multiSelect_) {
+    char instLbl[28];
+    std::snprintf(instLbl, sizeof(instLbl), "INSTALL (%u)", static_cast<unsigned>(multiSelected_.size()));
+    drawButton({kMargin, fy, half, kFooterH}, instLbl, !multiSelected_.empty(), toybox::kUiFontId);
+    drawButton({kMargin + half + kGap, fy, half, kFooterH}, "CANCEL", false, toybox::kUiFontId);
+  } else {
+    drawButton({kMargin, fy, half, kFooterH}, "MENU", false, toybox::kUiFontId);
+    drawButton({kMargin + half + kGap, fy, half, kFooterH}, "BACK", true, toybox::kUiFontId);
+  }
+}
+
+void AppStoreActivity::renderMenu(const int sw, const int sh) const {
+  const int full = sw - 2 * kMargin;
+  const int fy = sh - kMargin - kFooterH;
+
+  int stockPending = 0;
+  for (const auto& pkg : catalog_) {
+    if (pkg.category == xapp::Category::Game && pkg.id != "xapp-demo") {
+      const auto* inst = findInstalled(pkg.id, pkg.category);
+      if (!inst || inst->version != pkg.version) stockPending++;
+    }
+  }
+
+  int tabPending = 0;
+  for (const int idx : filteredIndices()) {
+    const auto& pkg = catalog_[idx];
+    const auto* inst = findInstalled(pkg.id, pkg.category);
+    if (!inst || inst->version != pkg.version) tabPending++;
+  }
+
+  char stockLbl[48];
+  std::snprintf(stockLbl, sizeof(stockLbl), "INSTALL ALL STOCK GAMES (%d)", stockPending);
+  char tabLbl[48];
+  std::snprintf(tabLbl, sizeof(tabLbl), "INSTALL ALL IN TAB (%d)", tabPending);
+
+  const int rowH = 74;
+  const int gap = 14;
+  int y = toybox::kBodyTop + 16;
+  drawButton({kMargin, y, full, rowH}, "MULTI-SELECT INSTALL", false, toybox::kUiFontId);
+  y += rowH + gap;
+  drawButton({kMargin, y, full, rowH}, stockLbl, stockPending > 0, toybox::kUiFontId);
+  y += rowH + gap;
+  drawButton({kMargin, y, full, rowH}, tabLbl, false, toybox::kUiFontId);
+  y += rowH + gap;
+  drawButton({kMargin, y, full, rowH}, "REFRESH CATALOG", false, toybox::kUiFontId);
+
+  drawButton({kMargin, fy, full, kFooterH}, "BACK", true, toybox::kUiFontId);
 }
 
 void AppStoreActivity::renderSearch(const int sw, const int sh) {
@@ -577,7 +723,10 @@ void AppStoreActivity::render(RenderLock&&) {
   toybox::Frame frame(target, target.deviceContext(), noInput, interactions_);
   toybox::Screen screen(frame);
   fui::HeaderProps header;
-  header.title = (view_ == View::Search) ? "SEARCH STORE" : "XSLATE STORE";
+  header.title = (view_ == View::Search) ? "SEARCH STORE"
+                 : (view_ == View::Menu) ? "STORE MENU"
+                 : (multiSelect_)        ? "SELECT APPS"
+                                         : "XSLATE STORE";
   header.borderEdges = fui::EdgesNone;
   toybox::headerBand(screen, header);
 
@@ -610,6 +759,9 @@ void AppStoreActivity::render(RenderLock&&) {
       break;
     case View::Search:
       renderSearch(sw, sh);
+      break;
+    case View::Menu:
+      renderMenu(sw, sh);
       break;
     case View::Busy:
       renderStatus(sw, sh, "PLEASE WAIT", busyText_.c_str(), false);
@@ -706,6 +858,63 @@ bool AppStoreActivity::handleTouch(const int x, const int y) {
     return false;
   }
 
+  if (view_ == View::Menu) {
+    if (Rect{kMargin, fy, full, kFooterH}.contains(x, y)) {
+      view_ = View::List;
+      deepClean_ = true;
+      requestUpdate();
+      return true;
+    }
+    const int rowH = 74;
+    const int gap = 14;
+    int ry = toybox::kBodyTop + 16;
+    if (Rect{kMargin, ry, full, rowH}.contains(x, y)) {
+      // Multi-select install
+      multiSelect_ = true;
+      multiSelected_.clear();
+      view_ = View::List;
+      deepClean_ = true;
+      requestUpdate();
+      return true;
+    }
+    ry += rowH + gap;
+    if (Rect{kMargin, ry, full, rowH}.contains(x, y)) {
+      // Install all stock games (excluding xapp-demo)
+      std::vector<int> q;
+      for (size_t i = 0; i < catalog_.size(); ++i) {
+        const auto& pkg = catalog_[i];
+        if (pkg.category == xapp::Category::Game && pkg.id != "xapp-demo") {
+          const auto* inst = findInstalled(pkg.id, pkg.category);
+          if (!inst || inst->version != pkg.version) q.push_back(static_cast<int>(i));
+        }
+      }
+      startBatchInstall(q);
+      return true;
+    }
+    ry += rowH + gap;
+    if (Rect{kMargin, ry, full, rowH}.contains(x, y)) {
+      // Install all in current tab
+      std::vector<int> q;
+      for (const int idx : filteredIndices()) {
+        const auto& pkg = catalog_[idx];
+        const auto* inst = findInstalled(pkg.id, pkg.category);
+        if (!inst || inst->version != pkg.version) q.push_back(idx);
+      }
+      startBatchInstall(q);
+      return true;
+    }
+    ry += rowH + gap;
+    if (Rect{kMargin, ry, full, rowH}.contains(x, y)) {
+      // Refresh catalog
+      view_ = View::Busy;
+      busyText_ = "REFRESHING CATALOG...";
+      pendingFetch_ = true;
+      requestUpdate();
+      return true;
+    }
+    return false;
+  }
+
   if (view_ == View::Message) {
     if (Rect{kMargin, fy, full, kFooterH}.contains(x, y)) {
       view_ = View::List;
@@ -757,14 +966,26 @@ bool AppStoreActivity::handleTouch(const int x, const int y) {
     }
 
     if (Rect{kMargin, fy, half, kFooterH}.contains(x, y)) {
-      view_ = View::Busy;
-      busyText_ = "REFRESHING CATALOG...";
-      pendingFetch_ = true;
-      requestUpdate();
+      if (multiSelect_) {
+        if (!multiSelected_.empty()) {
+          startBatchInstall(multiSelected_);
+        }
+      } else {
+        view_ = View::Menu;
+        deepClean_ = true;
+        requestUpdate();
+      }
       return true;
     }
     if (Rect{kMargin + half + kGap, fy, half, kFooterH}.contains(x, y)) {
-      leaveRequested_ = true;
+      if (multiSelect_) {
+        multiSelect_ = false;
+        multiSelected_.clear();
+        deepClean_ = true;
+        requestUpdate();
+      } else {
+        leaveRequested_ = true;
+      }
       return true;
     }
 
@@ -798,10 +1019,15 @@ bool AppStoreActivity::handleTouch(const int x, const int y) {
       const int ry = listTop + (r - start) * (kRowH + 8);
       if (Rect{kMargin, ry, full, kRowH}.contains(x, y)) {
         selectedRow_ = r;
-        detailIdx_ = items[r];
-        view_ = View::Detail;
-        deepClean_ = true;
-        requestUpdate();
+        if (multiSelect_) {
+          toggleMultiSelect(items[r]);
+          requestUpdate();
+        } else {
+          detailIdx_ = items[r];
+          view_ = View::Detail;
+          deepClean_ = true;
+          requestUpdate();
+        }
         return true;
       }
     }
@@ -874,6 +1100,11 @@ void AppStoreActivity::loop() {
     installSelected();
     return;
   }
+  if (pendingBatchStep_) {
+    pendingBatchStep_ = false;
+    stepBatchInstall();
+    return;
+  }
 
   const bool back = mappedInput.wasReleased(MappedInputManager::Button::Back);
   const bool up = mappedInput.wasReleased(MappedInputManager::Button::Up);
@@ -890,9 +1121,18 @@ void AppStoreActivity::loop() {
   }
 
   if (back) {
-    if (view_ == View::Detail || view_ == View::Message || view_ == View::Search) {
+    if (view_ == View::Busy && !batchQueue_.empty()) {
+      batchCancel_ = true;
+      return;
+    }
+    if (view_ == View::Detail || view_ == View::Message || view_ == View::Search || view_ == View::Menu) {
       view_ = View::List;
       clampSelection();
+      deepClean_ = true;
+      requestUpdate();
+    } else if (multiSelect_) {
+      multiSelect_ = false;
+      multiSelected_.clear();
       deepClean_ = true;
       requestUpdate();
     } else {
