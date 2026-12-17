@@ -6,6 +6,8 @@
 #include <Print.h>
 #include <ZipFile.h>
 
+#include "../../util/PluginLocations.h"
+
 #if defined(ARDUINO_ARCH_ESP32) || defined(ESP_PLATFORM)
 #include <mbedtls/sha256.h>
 #endif
@@ -114,6 +116,8 @@ bool parseManifestJson(const char* json, const size_t len, Manifest& out) {
 
   if (std::strcmp(category, "app") == 0 || std::strcmp(category, "apps") == 0) {
     m.category = Category::App;
+  } else if (std::strcmp(category, "plugin") == 0 || std::strcmp(category, "plugins") == 0) {
+    m.category = Category::Plugin;
   } else {
     m.category = Category::Game;
   }
@@ -141,11 +145,24 @@ bool parseManifestJson(const char* json, const size_t len, Manifest& out) {
     }
   }
 
-  const char* entry = doc["entry"] | "app.wasm";
+  const char* entry = doc["entry"] | (m.category == Category::Plugin ? "plugin.js" : "app.wasm");
   const char* icon = doc["icon"] | "icon32.bin";
   if (!isSafeFileName(entry) || !isSafeFileName(icon)) return false;
   m.entry = entry;
   m.icon = icon;
+
+  if (doc["recommended_plugins"].is<JsonArrayConst>()) {
+    for (const JsonVariantConst v : doc["recommended_plugins"].as<JsonArrayConst>()) {
+      RecommendedPlugin rp;
+      if (v.is<const char*>()) {
+        rp.id = v.as<const char*>();
+      } else if (v.is<JsonObjectConst>()) {
+        rp.id = v["id"] | "";
+        rp.reason = v["reason"] | "";
+      }
+      if (isSafeId(rp.id)) m.recommendedPlugins.push_back(std::move(rp));
+    }
+  }
 
   out = std::move(m);
   return true;
@@ -198,14 +215,30 @@ bool installXappZip(const std::string& zipPath, Manifest* outManifest) {
     return false;
   }
 
-  const char* catRoot = (m.category == Category::App) ? kToolsDir : kGamesDir;
+  const char* catRoot = (m.category == Category::Plugin) ? kPluginsDir
+                        : ((m.category == Category::App) ? kToolsDir : kGamesDir);
   const std::string targetDir = std::string(catRoot) + "/" + m.id;
   Storage.mkdir(targetDir.c_str(), true);
 
   bool ok = writeBufferToFile(targetDir + "/manifest.json", manifestBytes, manifestLen);
   std::free(manifestBytes);
 
-  if (ok) {
+  if (ok && m.category == Category::Plugin) {
+    // Extract standard web/device plugin files from the bundle.
+    static constexpr const char* kPluginFiles[] = {"plugin.js", "device.json", "README.md", "index.html", "style.css"};
+    bool extractedAny = false;
+    for (const char* pf : kPluginFiles) {
+      size_t fLen = 0;
+      uint8_t* fBytes = zip.readFileToMemory(pf, &fLen, false);
+      if (fBytes) {
+        if (fLen > 0 && writeBufferToFile(targetDir + "/" + pf, fBytes, fLen)) {
+          extractedAny = true;
+        }
+        std::free(fBytes);
+      }
+    }
+    if (!extractedAny) ok = false;
+  } else if (ok) {
     const std::string wasmOutPath = targetDir + "/" + m.entry;
     HalFile wf;
     if (!Storage.openFileForWrite(kLogTag, wasmOutPath.c_str(), wf)) {
@@ -286,7 +319,8 @@ int extractPendingZips() {
 
 std::vector<Manifest> scanInstalled(const Category category) {
   std::vector<Manifest> result;
-  const char* root = (category == Category::App) ? kToolsDir : kGamesDir;
+  const char* root = (category == Category::Plugin) ? kPluginsDir
+                     : ((category == Category::App) ? kToolsDir : kGamesDir);
   HalFile dir = Storage.open(root);
   if (!dir || !dir.isDirectory()) return result;
 
@@ -364,7 +398,8 @@ bool verifyFileSha256(const std::string& filePath, const std::string& expectedHe
 
 bool uninstallApp(const Category category, const std::string& id) {
   if (!isSafeId(id)) return false;
-  const char* root = (category == Category::App) ? kToolsDir : kGamesDir;
+  const char* root = (category == Category::Plugin) ? kPluginsDir
+                     : ((category == Category::App) ? kToolsDir : kGamesDir);
   const std::string dirPath = std::string(root) + "/" + id;
   HalFile dir = Storage.open(dirPath.c_str());
   if (!dir || !dir.isDirectory()) return false;
@@ -386,6 +421,18 @@ bool uninstallApp(const Category category, const std::string& id) {
   const bool ok = Storage.rmdir(dirPath.c_str());
   LOG_INF(kLogTag, "Uninstalled %s (%s)", id.c_str(), ok ? "ok" : "partial");
   return ok;
+}
+
+bool isPluginInstalled(const std::string& pluginId) {
+  if (!isSafeId(pluginId)) return false;
+  for (size_t i = 0; i < PluginLocations::ROOT_COUNT; ++i) {
+    const std::string base = std::string(PluginLocations::ROOTS[i]) + "/" + pluginId;
+    if (Storage.exists((base + "/manifest.json").c_str()) ||
+        Storage.exists((base + "/plugin.js").c_str())) {
+      return true;
+    }
+  }
+  return false;
 }
 
 }  // namespace xapp

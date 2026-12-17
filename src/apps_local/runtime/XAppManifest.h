@@ -10,9 +10,15 @@ constexpr uint16_t kSupportedAbiVersion = 1;
 constexpr char kAppsRootDir[] = "/.crosspoint/apps";
 constexpr char kGamesDir[] = "/.crosspoint/apps/games";
 constexpr char kToolsDir[] = "/.crosspoint/apps/apps";
+constexpr char kPluginsDir[] = "/.crosspoint/plugins";
 constexpr char kAppDataRootDir[] = "/.crosspoint/app-data";
 
-enum class Category : uint8_t { Game = 0, App = 1 };
+enum class Category : uint8_t { Game = 0, App = 1, Plugin = 2 };
+
+struct RecommendedPlugin {
+  std::string id;
+  std::string reason;
+};
 
 struct Manifest {
   std::string id;
@@ -30,6 +36,7 @@ struct Manifest {
   bool permNearby = false;
   std::string entry = "app.wasm";
   std::string icon = "icon32.bin";
+  std::vector<RecommendedPlugin> recommendedPlugins;
 
   // Resolved on-SD paths populated by loadManifest / scanInstalled.
   std::string dirPath;
@@ -60,7 +67,10 @@ bool loadIcon32(const std::string& iconPath, uint8_t outBuf[128]);
 // Verify a file on SD against an expected 64-char hex SHA-256 string (case-insensitive).
 bool verifyFileSha256(const std::string& filePath, const std::string& expectedHex);
 
-// Remove an installed package directory (/.crosspoint/apps/<games|apps>/<id>).
+// Remove an installed package directory (/.crosspoint/apps/<games|apps>/<id> or /.crosspoint/plugins/<id>).
 bool uninstallApp(Category category, const std::string& id);
+
+// Returns true if a plugin with `pluginId` exists in any PluginLocations root.
+bool isPluginInstalled(const std::string& pluginId);
 
 }  // namespace xapp

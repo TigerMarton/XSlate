@@ -98,6 +98,18 @@ XSLATE_IMPORT(sys_request_update) void sys_request_update(void);
 XSLATE_IMPORT(sys_prevent_sleep) void sys_prevent_sleep(int32_t on);
 XSLATE_IMPORT(sys_leave) void sys_leave(void);
 XSLATE_IMPORT(sys_log) void sys_log(const char* msg);
+XSLATE_IMPORT(sys_has_plugin) int32_t sys_has_plugin(const char* plugin_id);
+
+// Built-in System Keyboard Modal (input_type: 0=Text, 1=Password, 2=Url)
+enum {
+  XSLATE_KB_TEXT = 0,
+  XSLATE_KB_PASSWORD = 1,
+  XSLATE_KB_URL = 2,
+};
+XSLATE_IMPORT(ui_keyboard_open)
+int32_t ui_keyboard_open(const char* title, const char* initial, int32_t max_len, int32_t input_type);
+// Poll in app_loop(): 0=idle/open, >0=confirmed (text written to out), -1=cancelled
+XSLATE_IMPORT(ui_keyboard_poll) int32_t ui_keyboard_poll(char* out_buf, int32_t cap);
 
 // Optional Network (gated by "network" permission in manifest.json)
 XSLATE_IMPORT(net_is_connected) int32_t net_is_connected(void);

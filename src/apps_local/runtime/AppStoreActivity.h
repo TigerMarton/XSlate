@@ -15,7 +15,7 @@
 // and installs/updates/uninstalls .xapp WebAssembly bundles on the SD card.
 class AppStoreActivity final : public Activity {
  public:
-  enum class Tab : uint8_t { Games = 0, Apps = 1, Installed = 2 };
+  enum class Tab : uint8_t { Games = 0, Apps = 1, Plugins = 2, Installed = 3 };
 
   AppStoreActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, Tab initialTab = Tab::Games,
                    bool launchedAsModal = false);
@@ -31,7 +31,7 @@ class AppStoreActivity final : public Activity {
   void render(RenderLock&& lock) override;
 
  private:
-  enum class View : uint8_t { List, Detail, Search, Menu, Busy, Message };
+  enum class View : uint8_t { List, Detail, Search, Menu, Busy, Message, PluginPrompt };
 
   struct CatalogEntry {
     std::string id;
@@ -49,6 +49,7 @@ class AppStoreActivity final : public Activity {
     bool hasSleepPerm = false;
     bool hasNetPerm = false;
     bool hasNearbyPerm = false;
+    std::vector<xapp::RecommendedPlugin> recommendedPlugins;
   };
 
   struct Rect {
@@ -88,6 +89,7 @@ class AppStoreActivity final : public Activity {
   void renderSearch(int sw, int sh);
   void renderMenu(int sw, int sh) const;
   void renderDetail(int sw, int sh) const;
+  void renderPluginPrompt(int sw, int sh) const;
   void renderStatus(int sw, int sh, const char* heading, const char* body, bool showRetry) const;
   bool handleTouch(int x, int y);
   void handleSearchKey(int keyValue);
@@ -107,6 +109,9 @@ class AppStoreActivity final : public Activity {
 
   int selectedRow_ = 0;
   int detailIdx_ = -1;
+  int promptPluginIdx_ = -1;
+  std::string promptAppName_;
+  std::string promptReason_;
   std::vector<int> multiSelected_;
   std::vector<int> batchQueue_;
   size_t batchPos_ = 0;
@@ -122,6 +127,7 @@ class AppStoreActivity final : public Activity {
   std::vector<CatalogEntry> catalog_;
   std::vector<xapp::Manifest> installedGames_;
   std::vector<xapp::Manifest> installedApps_;
+  std::vector<xapp::Manifest> installedPlugins_;
   toybox::Interactions interactions_;
   toybox::SearchKeyboardTable kbInteractions_;
 };

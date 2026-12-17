@@ -57,6 +57,10 @@ class WasmAppActivity final : public Activity {
   int32_t linkTakeSay();
   void linkStop();
 
+  // Built-in system keyboard modal helpers (launched outside RenderLock).
+  int32_t requestKeyboard(const char* title, const char* initial, int32_t maxLen, int32_t inputType);
+  int32_t pollKeyboard(char* out, int32_t cap);
+
  private:
   bool loadAndInitWasm();
   void teardownWasm();
@@ -82,6 +86,16 @@ class WasmAppActivity final : public Activity {
   bool linkActive_ = false;
   std::unique_ptr<linkplay::Radio> linkRadio_;
   std::unique_ptr<linkplay::Session> linkSession_;
+
+  bool kbPendingOpen_ = false;
+  bool kbOpen_ = false;
+  int32_t kbState_ = 0;  // 0=idle/open, 1=confirmed, -1=cancelled
+  std::string kbTitle_;
+  std::string kbInitial_;
+  std::string kbResult_;
+  size_t kbMaxLen_ = 128;
+  int32_t kbInputType_ = 0;
+
   std::string errorTitle_;
   std::string errorDetail_;
 

@@ -105,10 +105,12 @@ std::string AppStoreActivity::catalogUrl() const {
 void AppStoreActivity::loadInstalledCache() {
   installedGames_ = xapp::scanInstalled(xapp::Category::Game);
   installedApps_ = xapp::scanInstalled(xapp::Category::App);
+  installedPlugins_ = xapp::scanInstalled(xapp::Category::Plugin);
 }
 
 const xapp::Manifest* AppStoreActivity::findInstalled(const std::string& id, const xapp::Category cat) const {
-  const auto& vec = (cat == xapp::Category::App) ? installedApps_ : installedGames_;
+  const auto& vec = (cat == xapp::Category::Plugin) ? installedPlugins_
+                    : ((cat == xapp::Category::App) ? installedApps_ : installedGames_);
   for (const auto& m : vec) {
     if (m.id == id) return &m;
   }
@@ -190,8 +192,13 @@ bool AppStoreActivity::parseCatalogFile(const char* path) {
     e.id = pkg["id"] | "";
     e.name = pkg["name"] | e.id.c_str();
     const char* cat = pkg["category"] | "game";
-    e.category = (std::strcmp(cat, "app") == 0 || std::strcmp(cat, "apps") == 0) ? xapp::Category::App
-                                                                                 : xapp::Category::Game;
+    if (std::strcmp(cat, "app") == 0 || std::strcmp(cat, "apps") == 0) {
+      e.category = xapp::Category::App;
+    } else if (std::strcmp(cat, "plugin") == 0 || std::strcmp(cat, "plugins") == 0) {
+      e.category = xapp::Category::Plugin;
+    } else {
+      e.category = xapp::Category::Game;
+    }
     e.subcategory = pkg["subcategory"] | "";
     e.version = pkg["version"] | "1.0.0";
     e.abi = pkg["abi"] | 1;
@@ -208,6 +215,18 @@ bool AppStoreActivity::parseCatalogFile(const char* path) {
         else if (std::strcmp(p, "prevent_sleep") == 0) e.hasSleepPerm = true;
         else if (std::strcmp(p, "network") == 0) e.hasNetPerm = true;
         else if (std::strcmp(p, "nearby") == 0) e.hasNearbyPerm = true;
+      }
+    }
+    if (pkg["recommended_plugins"].is<JsonArrayConst>()) {
+      for (const JsonVariantConst v : pkg["recommended_plugins"].as<JsonArrayConst>()) {
+        xapp::RecommendedPlugin rp;
+        if (v.is<const char*>()) {
+          rp.id = v.as<const char*>();
+        } else if (v.is<JsonObjectConst>()) {
+          rp.id = v["id"] | "";
+          rp.reason = v["reason"] | "";
+        }
+        if (!rp.id.empty()) e.recommendedPlugins.push_back(std::move(rp));
       }
     }
     if (!e.id.empty() && !e.downloadUrl.empty()) {
@@ -302,9 +321,29 @@ void AppStoreActivity::installSelected() {
   if (installPackageByIndex(detailIdx_, errMsg)) {
     loadInstalledCache();
     shelf::refreshInstalledApps();
-    view_ = View::Message;
-    msgTitle_ = "INSTALLED!";
-    msgBody_ = pkg.name + " IS NOW IN YOUR " + (pkg.category == xapp::Category::App ? "APPS" : "GAMES") + " FOLDER.";
+    // Check if this app recommends an optional companion plugin not yet installed.
+    promptPluginIdx_ = -1;
+    for (const auto& rp : pkg.recommendedPlugins) {
+      if (xapp::isPluginInstalled(rp.id)) continue;
+      for (size_t i = 0; i < catalog_.size(); ++i) {
+        if (catalog_[i].category == xapp::Category::Plugin && catalog_[i].id == rp.id) {
+          promptPluginIdx_ = static_cast<int>(i);
+          promptAppName_ = pkg.name;
+          promptReason_ = !rp.reason.empty() ? rp.reason : catalog_[i].summary;
+          break;
+        }
+      }
+      if (promptPluginIdx_ >= 0) break;
+    }
+    if (promptPluginIdx_ >= 0) {
+      view_ = View::PluginPrompt;
+    } else {
+      view_ = View::Message;
+      msgTitle_ = "INSTALLED!";
+      const char* dest = (pkg.category == xapp::Category::Plugin) ? "PLUGINS"
+                         : (pkg.category == xapp::Category::App ? "APPS" : "GAMES");
+      msgBody_ = pkg.name + " IS NOW IN YOUR " + dest + " FOLDER.";
+    }
   } else {
     view_ = View::Message;
     msgTitle_ = "INSTALL FAILED";
@@ -407,6 +446,8 @@ std::vector<int> AppStoreActivity::filteredIndices() const {
     if (tab_ == Tab::Games && pkg.category == xapp::Category::Game) {
       inTab = true;
     } else if (tab_ == Tab::Apps && pkg.category == xapp::Category::App) {
+      inTab = true;
+    } else if (tab_ == Tab::Plugins && pkg.category == xapp::Category::Plugin) {
       inTab = true;
     } else if (tab_ == Tab::Installed && findInstalled(pkg.id, pkg.category) != nullptr) {
       inTab = true;
@@ -606,17 +647,18 @@ void AppStoreActivity::drawButton(const Rect& r, const char* label, const bool f
 void AppStoreActivity::renderTabs(const int sw) const {
   const int full = sw - 2 * kMargin;
   const int tabY = toybox::kBodyTop;
-  const int w = (full - 2 * kGap) / 3;
+  const int w = (full - 3 * kGap) / 4;
   drawButton({kMargin, tabY, w, kTabH}, "GAMES", tab_ == Tab::Games, toybox::kTileFontId);
   drawButton({kMargin + w + kGap, tabY, w, kTabH}, "APPS", tab_ == Tab::Apps, toybox::kTileFontId);
+  drawButton({kMargin + 2 * (w + kGap), tabY, w, kTabH}, "PLUGINS", tab_ == Tab::Plugins, toybox::kTileFontId);
   const auto updates = updatableIndices();
   char instTab[24];
   if (!updates.empty()) {
-    std::snprintf(instTab, sizeof(instTab), "INSTALLED (%u)", static_cast<unsigned>(updates.size()));
+    std::snprintf(instTab, sizeof(instTab), "INST (%u)", static_cast<unsigned>(updates.size()));
   } else {
     std::snprintf(instTab, sizeof(instTab), "INSTALLED");
   }
-  drawButton({kMargin + 2 * (w + kGap), tabY, w, kTabH}, instTab, tab_ == Tab::Installed, toybox::kTileFontId);
+  drawButton({kMargin + 3 * (w + kGap), tabY, w, kTabH}, instTab, tab_ == Tab::Installed, toybox::kTileFontId);
 }
 
 void AppStoreActivity::renderList(const int sw, const int sh) const {
@@ -865,6 +907,29 @@ void AppStoreActivity::renderDetail(const int sw, const int sh) const {
   }
 }
 
+void AppStoreActivity::renderPluginPrompt(const int sw, const int sh) const {
+  const int full = sw - 2 * kMargin;
+  const int fy = sh - kMargin - kFooterH;
+  const int half = (full - kGap) / 2;
+  const int cardTop = toybox::kBodyTop + 32;
+  const int cardH = std::max(220, fy - cardTop - 28);
+  const int innerX = kMargin + 16;
+  const int innerW = full - 32;
+
+  renderer.drawRect(kMargin, cardTop, full, cardH, 3, true);
+  drawFittedCentered(toybox::kLargeFontId, innerX, cardTop + 20, innerW, 60, "OPTIONAL PLUGIN", true);
+
+  std::string body = promptAppName_ + " IS INSTALLED AND WORKS STANDALONE.";
+  if (promptPluginIdx_ >= 0 && static_cast<size_t>(promptPluginIdx_) < catalog_.size()) {
+    body += "\n\nADD COMPANION PLUGIN: " + catalog_[promptPluginIdx_].name;
+    if (!promptReason_.empty()) body += " - " + promptReason_;
+  }
+  drawWrappedText(toybox::kUiFontId, innerX, cardTop + 92, innerW, std::max(80, cardH - 110), body.c_str(), true, true);
+
+  drawButton({kMargin, fy, half, kFooterH}, "INSTALL PLUGIN", true, toybox::kUiFontId);
+  drawButton({kMargin + half + kGap, fy, half, kFooterH}, "NO THANKS", false, toybox::kUiFontId);
+}
+
 void AppStoreActivity::renderStatus(const int sw, const int sh, const char* heading, const char* body,
                                     const bool showRetry) const {
   const int full = sw - 2 * kMargin;
@@ -936,6 +1001,9 @@ void AppStoreActivity::render(RenderLock&&) {
       break;
     case View::Message:
       renderStatus(sw, sh, msgTitle_.c_str(), msgBody_.c_str(), true);
+      break;
+    case View::PluginPrompt:
+      renderPluginPrompt(sw, sh);
       break;
   }
 
@@ -1098,6 +1166,28 @@ bool AppStoreActivity::handleTouch(const int x, const int y) {
     return false;
   }
 
+  if (view_ == View::PluginPrompt) {
+    if (Rect{kMargin, fy, half, kFooterH}.contains(x, y) && promptPluginIdx_ >= 0 &&
+        static_cast<size_t>(promptPluginIdx_) < catalog_.size()) {
+      detailIdx_ = promptPluginIdx_;
+      promptPluginIdx_ = -1;
+      view_ = View::Busy;
+      busyText_ = "INSTALLING " + catalog_[detailIdx_].name + "...";
+      pendingInstall_ = true;
+      requestUpdate();
+      return true;
+    }
+    if (Rect{kMargin + half + kGap, fy, half, kFooterH}.contains(x, y)) {
+      promptPluginIdx_ = -1;
+      view_ = View::List;
+      clampSelection();
+      deepClean_ = true;
+      requestUpdate();
+      return true;
+    }
+    return false;
+  }
+
   if (view_ == View::Message) {
     if (Rect{kMargin, fy, full, kFooterH}.contains(x, y)) {
       view_ = View::List;
@@ -1111,7 +1201,7 @@ bool AppStoreActivity::handleTouch(const int x, const int y) {
 
   if (view_ == View::List) {
     const int tabY = toybox::kBodyTop;
-    const int tw = (full - 2 * kGap) / 3;
+    const int tw = (full - 3 * kGap) / 4;
     if (Rect{kMargin, tabY, tw, kTabH}.contains(x, y)) {
       tab_ = Tab::Games;
       selectedRow_ = 0;
@@ -1125,6 +1215,12 @@ bool AppStoreActivity::handleTouch(const int x, const int y) {
       return true;
     }
     if (Rect{kMargin + 2 * (tw + kGap), tabY, tw, kTabH}.contains(x, y)) {
+      tab_ = Tab::Plugins;
+      selectedRow_ = 0;
+      requestUpdate();
+      return true;
+    }
+    if (Rect{kMargin + 3 * (tw + kGap), tabY, tw, kTabH}.contains(x, y)) {
       tab_ = Tab::Installed;
       selectedRow_ = 0;
       requestUpdate();
@@ -1364,11 +1460,11 @@ void AppStoreActivity::loop() {
         selectedRow_ = (selectedRow_ + 1) % static_cast<int>(items.size());
         requestUpdate();
       } else if (left) {
-        tab_ = static_cast<Tab>((static_cast<int>(tab_) + 2) % 3);
+        tab_ = static_cast<Tab>((static_cast<int>(tab_) + 3) % 4);
         selectedRow_ = 0;
         requestUpdate();
       } else if (right) {
-        tab_ = static_cast<Tab>((static_cast<int>(tab_) + 1) % 3);
+        tab_ = static_cast<Tab>((static_cast<int>(tab_) + 1) % 4);
         selectedRow_ = 0;
         requestUpdate();
       } else if (confirm && !items.empty()) {

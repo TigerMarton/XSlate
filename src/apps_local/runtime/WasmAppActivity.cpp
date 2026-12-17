@@ -21,7 +21,9 @@
 #include <cstring>
 #include <ctime>
 
+#include "../../activities/util/KeyboardEntryActivity.h"
 #include "../../network/HttpDownloader.h"
+#include "../../util/PluginLocations.h"
 #include "../Shelf.h"
 #include "../link/LinkRadio.h"
 #include "../link/LinkSession.h"
@@ -605,6 +607,46 @@ m3ApiRawFunction(host_sys_log) {
   m3ApiSuccess();
 }
 
+m3ApiRawFunction(host_sys_has_plugin) {
+  m3ApiReturnType(int32_t);
+  m3ApiGetArg(uint32_t, idPtr);
+  char idBuf[64];
+  readGuestStr(runtime, idPtr, idBuf, sizeof(idBuf));
+  if (!idBuf[0] || std::strstr(idBuf, "..") != nullptr || std::strchr(idBuf, '/') != nullptr) {
+    m3ApiReturn(0);
+  }
+  for (size_t i = 0; i < PluginLocations::ROOT_COUNT; ++i) {
+    const std::string base = std::string(PluginLocations::ROOTS[i]) + "/" + idBuf;
+    if (Storage.exists((base + "/manifest.json").c_str()) ||
+        Storage.exists((base + "/plugin.js").c_str())) {
+      m3ApiReturn(1);
+    }
+  }
+  m3ApiReturn(0);
+}
+
+m3ApiRawFunction(host_ui_keyboard_open) {
+  m3ApiReturnType(int32_t);
+  m3ApiGetArg(uint32_t, titlePtr);
+  m3ApiGetArg(uint32_t, initPtr);
+  m3ApiGetArg(int32_t, maxLen);
+  m3ApiGetArg(int32_t, inputType);
+  char titleBuf[64];
+  char initBuf[256];
+  readGuestStr(runtime, titlePtr, titleBuf, sizeof(titleBuf));
+  readGuestStr(runtime, initPtr, initBuf, sizeof(initBuf));
+  m3ApiReturn(hostOf(runtime)->requestKeyboard(titleBuf, initBuf, maxLen, inputType));
+}
+
+m3ApiRawFunction(host_ui_keyboard_poll) {
+  m3ApiReturnType(int32_t);
+  m3ApiGetArgMem(char*, outBuf);
+  m3ApiGetArg(int32_t, cap);
+  if (cap <= 0) m3ApiReturn(0);
+  m3ApiCheckMem(outBuf, static_cast<uint32_t>(cap));
+  m3ApiReturn(hostOf(runtime)->pollKeyboard(outBuf, cap));
+}
+
 // ---- Optional Network API (gated by "network" permission in manifest.json) --
 
 m3ApiRawFunction(host_net_is_connected) {
@@ -904,6 +946,9 @@ M3Result linkXSlateApi(IM3Module mod) {
   if ((r = link("sys_prevent_sleep", "v(i)", host_sys_prevent_sleep))) return r;
   if ((r = link("sys_leave", "v()", host_sys_leave))) return r;
   if ((r = link("sys_log", "v(i)", host_sys_log))) return r;
+  if ((r = link("sys_has_plugin", "i(i)", host_sys_has_plugin))) return r;
+  if ((r = link("ui_keyboard_open", "i(iiii)", host_ui_keyboard_open))) return r;
+  if ((r = link("ui_keyboard_poll", "i(ii)", host_ui_keyboard_poll))) return r;
 
   if ((r = link("net_is_connected", "i()", host_net_is_connected))) return r;
   if ((r = link("net_last_status", "i()", host_net_last_status))) return r;
@@ -1019,6 +1064,30 @@ void WasmAppActivity::linkStop() {
     linkRadio_.reset();
   }
   linkActive_ = false;
+}
+
+int32_t WasmAppActivity::requestKeyboard(const char* title, const char* initial, const int32_t maxLen,
+                                         const int32_t inputType) {
+  if (kbOpen_ || kbPendingOpen_) return 0;
+  kbTitle_ = (title && title[0]) ? title : "Enter Text";
+  kbInitial_ = initial ? initial : "";
+  kbMaxLen_ = (maxLen > 0 && maxLen <= 512) ? static_cast<size_t>(maxLen) : 128;
+  kbInputType_ = inputType;
+  kbState_ = 0;
+  kbResult_.clear();
+  kbPendingOpen_ = true;
+  return 1;
+}
+
+int32_t WasmAppActivity::pollKeyboard(char* out, const int32_t cap) {
+  if (kbState_ == 0 || kbOpen_ || kbPendingOpen_) return 0;
+  const int32_t st = kbState_;
+  kbState_ = 0;
+  if (st < 0) return -1;
+  const size_t n = std::min(kbResult_.size(), static_cast<size_t>(cap - 1));
+  if (n > 0) std::memcpy(out, kbResult_.data(), n);
+  out[n] = '\0';
+  return (n > 0) ? static_cast<int32_t>(n) : 1;
 }
 
 std::unique_ptr<Activity> WasmAppActivity::create(GfxRenderer& renderer, MappedInputManager& mappedInput,
@@ -1203,6 +1272,7 @@ void WasmAppActivity::loop() {
   const bool hasTouch = mappedInput.isScreenTouchHeld(tx, ty) || mappedInput.wasScreenTouchReleased();
 
   bool shouldLeave = false;
+  bool shouldOpenKb = false;
   {
     RenderLock lock((hasInput || hasTouch) ? RenderLock::Mode::Blocking : RenderLock::Mode::Try);
     if (!lock.ownsLock()) return;
@@ -1214,10 +1284,32 @@ void WasmAppActivity::loop() {
       return;
     }
     shouldLeave = leaveRequested_;
+    shouldOpenKb = kbPendingOpen_;
+    kbPendingOpen_ = false;
   }
 
   if (shouldLeave) {
     shelf::leave(renderer, mappedInput);
+    return;
+  }
+  if (shouldOpenKb) {
+    kbOpen_ = true;
+    const InputType it = (kbInputType_ == 1)   ? InputType::Password
+                         : (kbInputType_ == 2) ? InputType::Url
+                                               : InputType::Text;
+    startActivityForResult(
+        std::make_unique<KeyboardEntryActivity>(renderer, mappedInput, kbTitle_, kbInitial_, kbMaxLen_, it),
+        [this](const ActivityResult& result) {
+          kbOpen_ = false;
+          if (result.isCancelled) {
+            kbState_ = -1;
+            kbResult_.clear();
+          } else {
+            kbState_ = 1;
+            kbResult_ = std::get<KeyboardResult>(result.data).text;
+          }
+          requestUpdate();
+        });
   }
 }
 
