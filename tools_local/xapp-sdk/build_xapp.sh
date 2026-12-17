@@ -26,6 +26,7 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 COMMON_FLAGS=(
   --target=wasm32
   -nostdlib
+  -fno-builtin
   -Os
   -I"$SCRIPT_DIR"
   -Wl,--no-entry
