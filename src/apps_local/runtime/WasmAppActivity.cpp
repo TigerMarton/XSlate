@@ -212,7 +212,7 @@ m3ApiRawFunction(host_gfx_fill_rounded_rect) {
   m3ApiGetArg(int32_t, r);
   m3ApiGetArg(int32_t, black);
   auto* app = hostOf(runtime);
-  app->gfx().fillRoundedRect(x, y, w, h, r, black ? GfxRenderer::FillColor::Black : GfxRenderer::FillColor::White);
+  app->gfx().fillRoundedRect(x, y, w, h, r, black ? Color::Black : Color::White);
   m3ApiSuccess();
 }
 
