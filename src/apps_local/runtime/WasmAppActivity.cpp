@@ -596,10 +596,8 @@ void WasmAppActivity::onEnter() {
 }
 
 void WasmAppActivity::onExit() {
-  {
-    RenderLock lock;
-    teardownWasm();
-  }
+  // ActivityManager already holds RenderLock when calling onExit().
+  teardownWasm();
   Activity::onExit();
 }
 
