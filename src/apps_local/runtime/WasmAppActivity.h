@@ -13,6 +13,11 @@ struct M3Runtime;
 struct M3Module;
 struct M3Function;
 
+namespace linkplay {
+class Radio;
+class Session;
+}  // namespace linkplay
+
 // Hosts a sandboxed WebAssembly (.wasm) game or app loaded from the SD card.
 class WasmAppActivity final : public Activity {
  public:
@@ -27,7 +32,7 @@ class WasmAppActivity final : public Activity {
   void loop() override;
   void render(RenderLock&& lock) override;
 
-  bool preventAutoSleep() override { return manifest_.permPreventSleep && preventSleep_; }
+  bool preventAutoSleep() override { return (manifest_.permPreventSleep && preventSleep_) || linkActive_; }
 
   // Host state exposed to wasm3 C import trampolines via m3_GetUserData(runtime).
   GfxRenderer& gfx() { return renderer; }
@@ -40,6 +45,15 @@ class WasmAppActivity final : public Activity {
   void requestLeave() { leaveRequested_ = true; }
   void requestRepaint() { requestUpdate(); }
   void setPreventSleep(const bool on) { preventSleep_ = on && manifest_.permPreventSleep; }
+
+  // LinkPlay (ESP-NOW) lifecycle helpers invoked by host imports.
+  int32_t linkStart(uint16_t gameId);
+  int32_t linkUpdate();
+  int32_t linkIsFirst() const;
+  int32_t linkPeerName(char* out, int32_t cap) const;
+  int32_t linkSend(const uint8_t* data, uint8_t len);
+  int32_t linkRecv(uint8_t* out, uint8_t cap);
+  void linkStop();
 
  private:
   bool loadAndInitWasm();
@@ -63,6 +77,9 @@ class WasmAppActivity final : public Activity {
   bool committedInRender_ = false;
   bool leaveRequested_ = false;
   bool preventSleep_ = false;
+  bool linkActive_ = false;
+  std::unique_ptr<linkplay::Radio> linkRadio_;
+  std::unique_ptr<linkplay::Session> linkSession_;
   std::string errorTitle_;
   std::string errorDetail_;
 

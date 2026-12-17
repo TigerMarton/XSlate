@@ -27,6 +27,7 @@ struct Manifest {
   bool permStorage = false;
   bool permPreventSleep = false;
   bool permNetwork = false;
+  bool permNearby = false;
   std::string entry = "app.wasm";
   std::string icon = "icon32.bin";
 

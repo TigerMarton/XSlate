@@ -60,6 +60,12 @@ XSLATE_IMPORT(gfx_pixel) void gfx_pixel(int32_t x, int32_t y, int32_t black);
 XSLATE_IMPORT(gfx_line) void gfx_line(int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t black);
 XSLATE_IMPORT(gfx_rect) void gfx_rect(int32_t x, int32_t y, int32_t w, int32_t h, int32_t stroke, int32_t black);
 XSLATE_IMPORT(gfx_fill_rect) void gfx_fill_rect(int32_t x, int32_t y, int32_t w, int32_t h, int32_t black);
+XSLATE_IMPORT(gfx_rounded_rect) void gfx_rounded_rect(int32_t x, int32_t y, int32_t w, int32_t h, int32_t r, int32_t stroke, int32_t black);
+XSLATE_IMPORT(gfx_fill_rounded_rect) void gfx_fill_rounded_rect(int32_t x, int32_t y, int32_t w, int32_t h, int32_t r, int32_t black);
+XSLATE_IMPORT(gfx_circle) void gfx_circle(int32_t cx, int32_t cy, int32_t r, int32_t black);
+XSLATE_IMPORT(gfx_fill_circle) void gfx_fill_circle(int32_t cx, int32_t cy, int32_t r, int32_t black);
+XSLATE_IMPORT(gfx_blit_1bpp) void gfx_blit_1bpp(const uint8_t* bits, int32_t w, int32_t h, int32_t x, int32_t y, int32_t black);
+XSLATE_IMPORT(gfx_draw_text) void gfx_draw_text(int32_t font_id, int32_t x, int32_t y, const char* str, int32_t black);
 XSLATE_IMPORT(gfx_header_band) void gfx_header_band(const char* title);
 XSLATE_IMPORT(gfx_commit) void gfx_commit(int32_t mode);
 XSLATE_IMPORT(gfx_text_w) int32_t gfx_text_w(int32_t font_id, const char* str);
@@ -74,26 +80,40 @@ XSLATE_IMPORT(input_is_pressed) int32_t input_is_pressed(int32_t btn);
 XSLATE_IMPORT(input_was_tapped) int32_t input_was_tapped(int32_t* out_x, int32_t* out_y);
 XSLATE_IMPORT(input_was_touch_down) int32_t input_was_touch_down(int32_t* out_x, int32_t* out_y);
 XSLATE_IMPORT(input_swallow_touch) void input_swallow_touch(void);
+XSLATE_IMPORT(input_was_swipe) int32_t input_was_swipe(void);  // 0=None, 1=Up, 2=Down, 3=Left, 4=Right
 
-// Sandboxed Storage (jailed to /.crosspoint/app-data/<id>/)
+// Sandboxed Storage (jailed to /.crosspoint/app-data/<id>/, up to 512 KB/file)
 XSLATE_IMPORT(fs_read) int32_t fs_read(const char* name, void* buf, int32_t cap);
 XSLATE_IMPORT(fs_write) int32_t fs_write(const char* name, const void* buf, int32_t len);
+XSLATE_IMPORT(fs_file_size) int32_t fs_file_size(const char* name);
+XSLATE_IMPORT(fs_delete) int32_t fs_delete(const char* name);
 
-// System
+// System & Wall Clock
 XSLATE_IMPORT(sys_millis) int32_t sys_millis(void);
 XSLATE_IMPORT(sys_seed) int32_t sys_seed(void);
 XSLATE_IMPORT(sys_is_eego_a4) int32_t sys_is_eego_a4(void);
+XSLATE_IMPORT(sys_local_date) int32_t sys_local_date(int32_t* out_6);  // [year, mon, day, hour, min, wday]
+XSLATE_IMPORT(sys_unix_time) int32_t sys_unix_time(void);
 XSLATE_IMPORT(sys_request_update) void sys_request_update(void);
 XSLATE_IMPORT(sys_prevent_sleep) void sys_prevent_sleep(int32_t on);
 XSLATE_IMPORT(sys_leave) void sys_leave(void);
 XSLATE_IMPORT(sys_log) void sys_log(const char* msg);
 
 // Optional Network (gated by "network" permission in manifest.json)
-// net_http_get returns bytes written (>= 0, null-terminated), or negative error:
-//   -1 permission denied, -2 Wi-Fi offline, -3 invalid URL/cap, -4 low heap, -5 HTTP/net error.
 XSLATE_IMPORT(net_is_connected) int32_t net_is_connected(void);
 XSLATE_IMPORT(net_last_status) int32_t net_last_status(void);
 XSLATE_IMPORT(net_http_get) int32_t net_http_get(const char* url, void* out_buf, int32_t cap);
+XSLATE_IMPORT(net_download_file) int32_t net_download_file(const char* url, const char* filename);
+
+// Optional LinkPlay / Nearby ESP-NOW (gated by "nearby" permission in manifest.json)
+// link_update returns: 0=Off, 1=Searching, 2=YourTurn, 3=TheirTurn, 4=Over
+XSLATE_IMPORT(link_start) int32_t link_start(int32_t game_id);
+XSLATE_IMPORT(link_update) int32_t link_update(void);
+XSLATE_IMPORT(link_is_first) int32_t link_is_first(void);
+XSLATE_IMPORT(link_peer_name) int32_t link_peer_name(char* out, int32_t cap);
+XSLATE_IMPORT(link_send) int32_t link_send(const void* buf, int32_t len);
+XSLATE_IMPORT(link_recv) int32_t link_recv(void* buf, int32_t cap);
+XSLATE_IMPORT(link_stop) void link_stop(void);
 
 #ifdef __cplusplus
 }

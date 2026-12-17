@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <BoardConfig.h>
 #include <GfxRenderer.h>
+#include <HalClock.h>
 #include <HalStorage.h>
 #include <Logging.h>
 #include <Memory.h>
@@ -18,9 +19,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 
 #include "../../network/HttpDownloader.h"
 #include "../Shelf.h"
+#include "../link/LinkRadio.h"
+#include "../link/LinkSession.h"
+#include "../player/PlayerIdentity.h"
 #include "../ui/Toybox.h"
 #include "../ui/ToyboxFonts.h"
 #include "../ui/ToyboxSeed.h"
@@ -32,7 +37,7 @@ namespace fui = freeink::ui;
 constexpr char kLogTag[] = "WASM";
 constexpr uint32_t kWasmStackBytes = 16 * 1024;
 constexpr size_t kMaxWasmFileBytes = 2 * 1024 * 1024;
-constexpr size_t kMaxAppDataFileBytes = 64 * 1024;
+constexpr size_t kMaxAppDataFileBytes = 512 * 1024;
 constexpr size_t kMaxHttpResponseBytes = 32 * 1024;
 
 inline WasmAppActivity* hostOf(IM3Runtime runtime) {
@@ -186,6 +191,103 @@ m3ApiRawFunction(host_gfx_fill_rect) {
   m3ApiSuccess();
 }
 
+m3ApiRawFunction(host_gfx_rounded_rect) {
+  m3ApiGetArg(int32_t, x);
+  m3ApiGetArg(int32_t, y);
+  m3ApiGetArg(int32_t, w);
+  m3ApiGetArg(int32_t, h);
+  m3ApiGetArg(int32_t, r);
+  m3ApiGetArg(int32_t, stroke);
+  m3ApiGetArg(int32_t, black);
+  auto* app = hostOf(runtime);
+  app->gfx().drawRoundedRect(x, y, w, h, stroke, r, black != 0);
+  m3ApiSuccess();
+}
+
+m3ApiRawFunction(host_gfx_fill_rounded_rect) {
+  m3ApiGetArg(int32_t, x);
+  m3ApiGetArg(int32_t, y);
+  m3ApiGetArg(int32_t, w);
+  m3ApiGetArg(int32_t, h);
+  m3ApiGetArg(int32_t, r);
+  m3ApiGetArg(int32_t, black);
+  auto* app = hostOf(runtime);
+  app->gfx().fillRoundedRect(x, y, w, h, r, black ? GfxRenderer::FillColor::Black : GfxRenderer::FillColor::White);
+  m3ApiSuccess();
+}
+
+m3ApiRawFunction(host_gfx_circle) {
+  m3ApiGetArg(int32_t, cx);
+  m3ApiGetArg(int32_t, cy);
+  m3ApiGetArg(int32_t, r);
+  m3ApiGetArg(int32_t, black);
+  auto* app = hostOf(runtime);
+  int32_t x = r, y = 0, err = 1 - r;
+  while (x >= y) {
+    app->gfx().drawPixel(cx + x, cy + y, black != 0);
+    app->gfx().drawPixel(cx + y, cy + x, black != 0);
+    app->gfx().drawPixel(cx - y, cy + x, black != 0);
+    app->gfx().drawPixel(cx - x, cy + y, black != 0);
+    app->gfx().drawPixel(cx - x, cy - y, black != 0);
+    app->gfx().drawPixel(cx - y, cy - x, black != 0);
+    app->gfx().drawPixel(cx + y, cy - x, black != 0);
+    app->gfx().drawPixel(cx + x, cy - y, black != 0);
+    ++y;
+    if (err < 0) err += 2 * y + 1;
+    else { --x; err += 2 * (y - x) + 1; }
+  }
+  m3ApiSuccess();
+}
+
+m3ApiRawFunction(host_gfx_fill_circle) {
+  m3ApiGetArg(int32_t, cx);
+  m3ApiGetArg(int32_t, cy);
+  m3ApiGetArg(int32_t, r);
+  m3ApiGetArg(int32_t, black);
+  auto* app = hostOf(runtime);
+  for (int32_t dy = -r; dy <= r; ++dy) {
+    int32_t dx = 0;
+    while ((dx + 1) * (dx + 1) + dy * dy <= r * r) ++dx;
+    app->gfx().drawLine(cx - dx, cy + dy, cx + dx, cy + dy, black != 0);
+  }
+  m3ApiSuccess();
+}
+
+m3ApiRawFunction(host_gfx_blit_1bpp) {
+  m3ApiGetArgMem(const uint8_t*, bits);
+  m3ApiGetArg(int32_t, w);
+  m3ApiGetArg(int32_t, h);
+  m3ApiGetArg(int32_t, x);
+  m3ApiGetArg(int32_t, y);
+  m3ApiGetArg(int32_t, black);
+  if (w <= 0 || h <= 0 || w > 512 || h > 512) m3ApiSuccess();
+  const uint32_t stride = static_cast<uint32_t>((w + 7) / 8);
+  m3ApiCheckMem(bits, stride * static_cast<uint32_t>(h));
+  auto* app = hostOf(runtime);
+  for (int32_t row = 0; row < h; ++row) {
+    const uint8_t* src = bits + row * stride;
+    for (int32_t col = 0; col < w; ++col) {
+      if (src[col >> 3] & (0x80u >> (col & 7))) {
+        app->gfx().drawPixel(x + col, y + row, black != 0);
+      }
+    }
+  }
+  m3ApiSuccess();
+}
+
+m3ApiRawFunction(host_gfx_draw_text) {
+  m3ApiGetArg(int32_t, fontId);
+  m3ApiGetArg(int32_t, x);
+  m3ApiGetArg(int32_t, y);
+  m3ApiGetArg(uint32_t, strPtr);
+  m3ApiGetArg(int32_t, black);
+  auto* app = hostOf(runtime);
+  char buf[160];
+  readGuestStr(runtime, strPtr, buf, sizeof(buf));
+  app->gfx().drawText(fontIdFromCode(fontId), x, y, buf, black != 0);
+  m3ApiSuccess();
+}
+
 m3ApiRawFunction(host_gfx_header_band) {
   m3ApiGetArg(uint32_t, titlePtr);
   auto* app = hostOf(runtime);
@@ -328,6 +430,23 @@ m3ApiRawFunction(host_input_swallow_touch) {
   m3ApiSuccess();
 }
 
+m3ApiRawFunction(host_input_was_swipe) {
+  m3ApiReturnType(int32_t);
+  auto* app = hostOf(runtime);
+  switch (app->input().wasSwipe()) {
+    case MappedInputManager::SwipeDir::Up:
+      m3ApiReturn(1);
+    case MappedInputManager::SwipeDir::Down:
+      m3ApiReturn(2);
+    case MappedInputManager::SwipeDir::Left:
+      m3ApiReturn(3);
+    case MappedInputManager::SwipeDir::Right:
+      m3ApiReturn(4);
+    default:
+      m3ApiReturn(0);
+  }
+}
+
 m3ApiRawFunction(host_fs_read) {
   m3ApiReturnType(int32_t);
   m3ApiGetArg(uint32_t, namePtr);
@@ -367,11 +486,81 @@ m3ApiRawFunction(host_fs_write) {
   const std::string dir = std::string(xapp::kAppDataRootDir) + "/" + app->manifest().id;
   Storage.mkdir(dir.c_str(), true);
   const std::string path = dir + "/" + name;
+  const std::string tmpPath = path + ".tmp";
+  Storage.remove(tmpPath.c_str());
   HalFile f;
-  if (!Storage.openFileForWrite(kLogTag, path.c_str(), f)) m3ApiReturn(0);
+  if (!Storage.openFileForWrite(kLogTag, tmpPath.c_str(), f)) m3ApiReturn(0);
   const size_t written = len > 0 ? f.write(buf, len) : 0;
   f.close();
-  m3ApiReturn(written == len ? 1 : 0);
+  if (written != len) {
+    Storage.remove(tmpPath.c_str());
+    m3ApiReturn(0);
+  }
+  Storage.remove(path.c_str());
+  m3ApiReturn(Storage.rename(tmpPath.c_str(), path.c_str()) ? 1 : 0);
+}
+
+m3ApiRawFunction(host_fs_file_size) {
+  m3ApiReturnType(int32_t);
+  m3ApiGetArg(uint32_t, namePtr);
+  auto* app = hostOf(runtime);
+  if (!app->manifest().permStorage) m3ApiReturn(-1);
+  char name[64];
+  readGuestStr(runtime, namePtr, name, sizeof(name));
+  if (!isSafeDataFile(name)) m3ApiReturn(-1);
+  const std::string path = std::string(xapp::kAppDataRootDir) + "/" + app->manifest().id + "/" + name;
+  HalFile f;
+  if (!Storage.openFileForRead(kLogTag, path.c_str(), f)) m3ApiReturn(-1);
+  const int32_t sz = static_cast<int32_t>(f.size());
+  f.close();
+  m3ApiReturn(sz);
+}
+
+m3ApiRawFunction(host_fs_delete) {
+  m3ApiReturnType(int32_t);
+  m3ApiGetArg(uint32_t, namePtr);
+  auto* app = hostOf(runtime);
+  if (!app->manifest().permStorage) m3ApiReturn(0);
+  char name[64];
+  readGuestStr(runtime, namePtr, name, sizeof(name));
+  if (!isSafeDataFile(name)) m3ApiReturn(0);
+  const std::string path = std::string(xapp::kAppDataRootDir) + "/" + app->manifest().id + "/" + name;
+  m3ApiReturn(Storage.remove(path.c_str()) ? 1 : 0);
+}
+
+m3ApiRawFunction(host_sys_local_date) {
+  m3ApiReturnType(int32_t);
+  m3ApiGetArgMem(int32_t*, out6);
+  m3ApiCheckMem(out6, 6 * sizeof(int32_t));
+  struct tm t {};
+  bool ok = halClock.localTime(t);
+  if (!ok) {
+    const time_t now = std::time(nullptr);
+    if (now > 1600000000) {
+      localtime_r(&now, &t);
+      ok = true;
+    }
+  }
+  if (!ok) {
+    for (int i = 0; i < 6; ++i) out6[i] = 0;
+    m3ApiReturn(0);
+  }
+  out6[0] = t.tm_year + 1900;
+  out6[1] = t.tm_mon + 1;
+  out6[2] = t.tm_mday;
+  out6[3] = t.tm_hour;
+  out6[4] = t.tm_min;
+  out6[5] = t.tm_wday;
+  m3ApiReturn(1);
+}
+
+m3ApiRawFunction(host_sys_unix_time) {
+  m3ApiReturnType(int32_t);
+  struct tm t {};
+  if (halClock.localTime(t)) {
+    m3ApiReturn(static_cast<int32_t>(std::mktime(&t)));
+  }
+  m3ApiReturn(static_cast<int32_t>(std::time(nullptr)));
 }
 
 m3ApiRawFunction(host_sys_millis) {
@@ -471,10 +660,191 @@ m3ApiRawFunction(host_net_http_get) {
   m3ApiReturn(static_cast<int32_t>(received));
 }
 
+m3ApiRawFunction(host_net_download_file) {
+  m3ApiReturnType(int32_t);
+  m3ApiGetArg(uint32_t, urlPtr);
+  m3ApiGetArg(uint32_t, namePtr);
+  auto* app = hostOf(runtime);
+  if (!app->manifest().permNetwork || !app->manifest().permStorage) m3ApiReturn(-1);
+  if (WiFi.status() != WL_CONNECTED) m3ApiReturn(-2);
+  char urlBuf[256];
+  char nameBuf[64];
+  readGuestStr(runtime, urlPtr, urlBuf, sizeof(urlBuf));
+  readGuestStr(runtime, namePtr, nameBuf, sizeof(nameBuf));
+  const std::string url(urlBuf);
+  if ((url.rfind("https://", 0) != 0 && url.rfind("http://", 0) != 0) || !isSafeDataFile(nameBuf)) {
+    m3ApiReturn(-3);
+  }
+  if (!HttpDownloader::hasHeapFloor(url)) m3ApiReturn(-4);
+  const std::string dir = std::string(xapp::kAppDataRootDir) + "/" + app->manifest().id;
+  Storage.mkdir(dir.c_str(), true);
+  const std::string dest = dir + "/" + nameBuf;
+  const auto err = HttpDownloader::downloadToFile(url, dest);
+  m3ApiReturn(err == HttpDownloader::OK ? 1 : -5);
+}
+
+// ---- Optional LinkPlay / Nearby ESP-NOW API (gated by "nearby" permission) --
+
+m3ApiRawFunction(host_link_start) {
+  m3ApiReturnType(int32_t);
+  m3ApiGetArg(int32_t, gameId);
+  auto* app = hostOf(runtime);
+  if (!app->manifest().permNearby) m3ApiReturn(0);
+  m3ApiReturn(app->linkStart(static_cast<uint16_t>(gameId)));
+}
+
+m3ApiRawFunction(host_link_update) {
+  m3ApiReturnType(int32_t);
+  auto* app = hostOf(runtime);
+  if (!app->manifest().permNearby) m3ApiReturn(0);
+  m3ApiReturn(app->linkUpdate());
+}
+
+m3ApiRawFunction(host_link_is_first) {
+  m3ApiReturnType(int32_t);
+  auto* app = hostOf(runtime);
+  m3ApiReturn(app->linkIsFirst());
+}
+
+m3ApiRawFunction(host_link_peer_name) {
+  m3ApiReturnType(int32_t);
+  m3ApiGetArgMem(char*, outBuf);
+  m3ApiGetArg(int32_t, cap);
+  if (cap <= 0) m3ApiReturn(0);
+  m3ApiCheckMem(outBuf, static_cast<uint32_t>(cap));
+  auto* app = hostOf(runtime);
+  m3ApiReturn(app->linkPeerName(outBuf, cap));
+}
+
+m3ApiRawFunction(host_link_send) {
+  m3ApiReturnType(int32_t);
+  m3ApiGetArgMem(const uint8_t*, buf);
+  m3ApiGetArg(int32_t, len);
+  if (len < 0 || len > 192) m3ApiReturn(0);
+  m3ApiCheckMem(buf, static_cast<uint32_t>(len));
+  auto* app = hostOf(runtime);
+  if (!app->manifest().permNearby) m3ApiReturn(0);
+  m3ApiReturn(app->linkSend(buf, static_cast<uint8_t>(len)));
+}
+
+m3ApiRawFunction(host_link_recv) {
+  m3ApiReturnType(int32_t);
+  m3ApiGetArgMem(uint8_t*, buf);
+  m3ApiGetArg(int32_t, cap);
+  if (cap <= 0 || cap > 256) m3ApiReturn(0);
+  m3ApiCheckMem(buf, static_cast<uint32_t>(cap));
+  auto* app = hostOf(runtime);
+  if (!app->manifest().permNearby) m3ApiReturn(0);
+  m3ApiReturn(app->linkRecv(buf, static_cast<uint8_t>(cap)));
+}
+
+m3ApiRawFunction(host_link_stop) {
+  auto* app = hostOf(runtime);
+  app->linkStop();
+  m3ApiSuccess();
+}
+
+// ---- Minimal WASI preview1 stubs (allows wasi-sdk C++17 STL modules) --------
+
+m3ApiRawFunction(wasi_proc_exit) {
+  m3ApiGetArg(uint32_t, code);
+  (void)code;
+  hostOf(runtime)->requestLeave();
+  m3ApiTrap("[EXIT]");
+}
+
+m3ApiRawFunction(wasi_fd_write) {
+  m3ApiReturnType(uint32_t);
+  m3ApiGetArg(uint32_t, fd);
+  m3ApiGetArgMem(const uint32_t*, iovs);
+  m3ApiGetArg(uint32_t, iovsLen);
+  m3ApiGetArgMem(uint32_t*, nwritten);
+  (void)fd;
+  m3ApiCheckMem(iovs, iovsLen * 8);
+  m3ApiCheckMem(nwritten, sizeof(uint32_t));
+  uint32_t total = 0;
+  for (uint32_t i = 0; i < iovsLen; ++i) total += iovs[i * 2 + 1];
+  *nwritten = total;
+  m3ApiReturn(0);
+}
+
+m3ApiRawFunction(wasi_fd_close) {
+  m3ApiReturnType(uint32_t);
+  m3ApiGetArg(uint32_t, fd);
+  (void)fd;
+  m3ApiReturn(0);
+}
+
+m3ApiRawFunction(wasi_fd_seek) {
+  m3ApiReturnType(uint32_t);
+  m3ApiGetArg(uint32_t, fd);
+  m3ApiGetArg(int64_t, offset);
+  m3ApiGetArg(uint32_t, whence);
+  m3ApiGetArgMem(uint64_t*, newOffset);
+  (void)fd;
+  (void)offset;
+  (void)whence;
+  m3ApiCheckMem(newOffset, sizeof(uint64_t));
+  *newOffset = 0;
+  m3ApiReturn(0);
+}
+
+m3ApiRawFunction(wasi_clock_time_get) {
+  m3ApiReturnType(uint32_t);
+  m3ApiGetArg(uint32_t, clockId);
+  m3ApiGetArg(uint64_t, precision);
+  m3ApiGetArgMem(uint64_t*, outTime);
+  (void)clockId;
+  (void)precision;
+  m3ApiCheckMem(outTime, sizeof(uint64_t));
+  *outTime = static_cast<uint64_t>(millis()) * 1000000ULL;
+  m3ApiReturn(0);
+}
+
+m3ApiRawFunction(wasi_random_get) {
+  m3ApiReturnType(uint32_t);
+  m3ApiGetArgMem(uint8_t*, buf);
+  m3ApiGetArg(uint32_t, len);
+  m3ApiCheckMem(buf, len);
+  uint32_t s = toybox::seed();
+  for (uint32_t i = 0; i < len; ++i) {
+    s ^= s << 13;
+    s ^= s >> 17;
+    s ^= s << 5;
+    buf[i] = static_cast<uint8_t>(s & 0xFFu);
+  }
+  m3ApiReturn(0);
+}
+
+m3ApiRawFunction(wasi_sizes_zero) {
+  m3ApiReturnType(uint32_t);
+  m3ApiGetArgMem(uint32_t*, count);
+  m3ApiGetArgMem(uint32_t*, bufSize);
+  m3ApiCheckMem(count, sizeof(uint32_t));
+  m3ApiCheckMem(bufSize, sizeof(uint32_t));
+  *count = 0;
+  *bufSize = 0;
+  m3ApiReturn(0);
+}
+
+m3ApiRawFunction(wasi_get_noop) {
+  m3ApiReturnType(uint32_t);
+  m3ApiGetArg(uint32_t, a);
+  m3ApiGetArg(uint32_t, b);
+  (void)a;
+  (void)b;
+  m3ApiReturn(0);
+}
+
 M3Result linkXSlateApi(IM3Module mod) {
   const auto link = [mod](const char* name, const char* sig, M3RawCall fn) -> M3Result {
     M3Result r = m3_LinkRawFunction(mod, "xslate", name, sig, fn);
     if (r == m3Err_functionLookupFailed) return m3Err_none;  // optional import not used by guest
+    return r;
+  };
+  const auto linkWasi = [mod](const char* name, const char* sig, M3RawCall fn) -> M3Result {
+    M3Result r = m3_LinkRawFunction(mod, "wasi_snapshot_preview1", name, sig, fn);
+    if (r == m3Err_functionLookupFailed) return m3Err_none;
     return r;
   };
   M3Result r = m3Err_none;
@@ -485,6 +855,12 @@ M3Result linkXSlateApi(IM3Module mod) {
   if ((r = link("gfx_line", "v(iiiii)", host_gfx_line))) return r;
   if ((r = link("gfx_rect", "v(iiiiii)", host_gfx_rect))) return r;
   if ((r = link("gfx_fill_rect", "v(iiiii)", host_gfx_fill_rect))) return r;
+  if ((r = link("gfx_rounded_rect", "v(iiiiiii)", host_gfx_rounded_rect))) return r;
+  if ((r = link("gfx_fill_rounded_rect", "v(iiiiii)", host_gfx_fill_rounded_rect))) return r;
+  if ((r = link("gfx_circle", "v(iiii)", host_gfx_circle))) return r;
+  if ((r = link("gfx_fill_circle", "v(iiii)", host_gfx_fill_circle))) return r;
+  if ((r = link("gfx_blit_1bpp", "v(iiiiii)", host_gfx_blit_1bpp))) return r;
+  if ((r = link("gfx_draw_text", "v(iiiii)", host_gfx_draw_text))) return r;
   if ((r = link("gfx_header_band", "v(i)", host_gfx_header_band))) return r;
   if ((r = link("gfx_commit", "v(i)", host_gfx_commit))) return r;
   if ((r = link("gfx_text_w", "i(ii)", host_gfx_text_w))) return r;
@@ -497,13 +873,18 @@ M3Result linkXSlateApi(IM3Module mod) {
   if ((r = link("input_was_tapped", "i(ii)", host_input_was_tapped))) return r;
   if ((r = link("input_was_touch_down", "i(ii)", host_input_was_touch_down))) return r;
   if ((r = link("input_swallow_touch", "v()", host_input_swallow_touch))) return r;
+  if ((r = link("input_was_swipe", "i()", host_input_was_swipe))) return r;
 
   if ((r = link("fs_read", "i(iii)", host_fs_read))) return r;
   if ((r = link("fs_write", "i(iii)", host_fs_write))) return r;
+  if ((r = link("fs_file_size", "i(i)", host_fs_file_size))) return r;
+  if ((r = link("fs_delete", "i(i)", host_fs_delete))) return r;
 
   if ((r = link("sys_millis", "i()", host_sys_millis))) return r;
   if ((r = link("sys_seed", "i()", host_sys_seed))) return r;
   if ((r = link("sys_is_eego_a4", "i()", host_sys_is_eego_a4))) return r;
+  if ((r = link("sys_local_date", "i(i)", host_sys_local_date))) return r;
+  if ((r = link("sys_unix_time", "i()", host_sys_unix_time))) return r;
   if ((r = link("sys_request_update", "v()", host_sys_request_update))) return r;
   if ((r = link("sys_prevent_sleep", "v(i)", host_sys_prevent_sleep))) return r;
   if ((r = link("sys_leave", "v()", host_sys_leave))) return r;
@@ -512,6 +893,26 @@ M3Result linkXSlateApi(IM3Module mod) {
   if ((r = link("net_is_connected", "i()", host_net_is_connected))) return r;
   if ((r = link("net_last_status", "i()", host_net_last_status))) return r;
   if ((r = link("net_http_get", "i(iii)", host_net_http_get))) return r;
+  if ((r = link("net_download_file", "i(ii)", host_net_download_file))) return r;
+
+  if ((r = link("link_start", "i(i)", host_link_start))) return r;
+  if ((r = link("link_update", "i()", host_link_update))) return r;
+  if ((r = link("link_is_first", "i()", host_link_is_first))) return r;
+  if ((r = link("link_peer_name", "i(ii)", host_link_peer_name))) return r;
+  if ((r = link("link_send", "i(ii)", host_link_send))) return r;
+  if ((r = link("link_recv", "i(ii)", host_link_recv))) return r;
+  if ((r = link("link_stop", "v()", host_link_stop))) return r;
+
+  if ((r = linkWasi("proc_exit", "v(i)", wasi_proc_exit))) return r;
+  if ((r = linkWasi("fd_write", "i(iiii)", wasi_fd_write))) return r;
+  if ((r = linkWasi("fd_close", "i(i)", wasi_fd_close))) return r;
+  if ((r = linkWasi("fd_seek", "i(iIii)", wasi_fd_seek))) return r;
+  if ((r = linkWasi("clock_time_get", "i(iIi)", wasi_clock_time_get))) return r;
+  if ((r = linkWasi("random_get", "i(ii)", wasi_random_get))) return r;
+  if ((r = linkWasi("environ_sizes_get", "i(ii)", wasi_sizes_zero))) return r;
+  if ((r = linkWasi("environ_get", "i(ii)", wasi_get_noop))) return r;
+  if ((r = linkWasi("args_sizes_get", "i(ii)", wasi_sizes_zero))) return r;
+  if ((r = linkWasi("args_get", "i(ii)", wasi_get_noop))) return r;
   return m3Err_none;
 }
 
@@ -521,6 +922,74 @@ WasmAppActivity::WasmAppActivity(GfxRenderer& renderer, MappedInputManager& mapp
     : Activity("WasmApp", renderer, mappedInput), manifest_(std::move(manifest)) {}
 
 WasmAppActivity::~WasmAppActivity() { teardownWasm(); }
+
+int32_t WasmAppActivity::linkStart(const uint16_t gameId) {
+  linkStop();
+  linkRadio_ = makeUniqueNoThrow<linkplay::Radio>();
+  linkSession_ = makeUniqueNoThrow<linkplay::Session>();
+  if (!linkRadio_ || !linkSession_ || !linkRadio_->begin()) {
+    linkStop();
+    return 0;
+  }
+  linkSession_->begin(*linkRadio_, gameId, player::name(), millis());
+  linkActive_ = true;
+  return 1;
+}
+
+int32_t WasmAppActivity::linkUpdate() {
+  if (!linkActive_ || !linkSession_) return 0;
+  linkSession_->tick(millis());
+  switch (linkSession_->state()) {
+    case linkplay::Session::State::Searching:
+      return 1;
+    case linkplay::Session::State::Playing:
+      return linkSession_->myTurn() ? 2 : 3;
+    case linkplay::Session::State::Ended:
+      return 4;
+    default:
+      return 0;
+  }
+}
+
+int32_t WasmAppActivity::linkIsFirst() const {
+  return (linkActive_ && linkSession_ && linkSession_->isHost()) ? 1 : 0;
+}
+
+int32_t WasmAppActivity::linkPeerName(char* out, const int32_t cap) const {
+  if (!out || cap <= 0) return 0;
+  out[0] = '\0';
+  if (!linkActive_ || !linkSession_) return 0;
+  const char* name = linkSession_->peerName();
+  if (!name) return 0;
+  const size_t n = std::min<size_t>(std::strlen(name), static_cast<size_t>(cap - 1));
+  std::memcpy(out, name, n);
+  out[n] = '\0';
+  return static_cast<int32_t>(n);
+}
+
+int32_t WasmAppActivity::linkSend(const uint8_t* data, const uint8_t len) {
+  if (!linkActive_ || !linkSession_) return 0;
+  return linkSession_->submit(data, len) ? 1 : 0;
+}
+
+int32_t WasmAppActivity::linkRecv(uint8_t* out, const uint8_t cap) {
+  if (!linkActive_ || !linkSession_ || !linkSession_->hasIncoming()) return 0;
+  uint8_t len = 0;
+  if (!linkSession_->takeIncoming(out, cap, len)) return 0;
+  return static_cast<int32_t>(len);
+}
+
+void WasmAppActivity::linkStop() {
+  if (linkSession_) {
+    linkSession_->leave();
+    linkSession_.reset();
+  }
+  if (linkRadio_) {
+    linkRadio_->end();
+    linkRadio_.reset();
+  }
+  linkActive_ = false;
+}
 
 std::unique_ptr<Activity> WasmAppActivity::create(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                                   const xapp::Manifest& manifest) {
@@ -610,6 +1079,16 @@ bool WasmAppActivity::loadAndInitWasm() {
     return false;
   }
 
+  // Run WASI reactor static initializers (_initialize) if present
+  M3Function* fnWasiInit = nullptr;
+  if (m3_FindFunction(&fnWasiInit, runtime_, "_initialize") == m3Err_none && fnWasiInit) {
+    res = m3_CallV(fnWasiInit);
+    if (res) {
+      setError("WASI INIT TRAP", res);
+      return false;
+    }
+  }
+
   if (fnInit_) {
     res = m3_CallV(fnInit_);
     if (res) {
@@ -628,6 +1107,7 @@ void WasmAppActivity::teardownWasm() {
   if (running_ && fnOnExit_) {
     m3_CallV(fnOnExit_);
   }
+  linkStop();
   running_ = false;
   fnInit_ = nullptr;
   fnLoop_ = nullptr;

@@ -111,6 +111,7 @@ bool parseManifestJson(const char* json, const size_t len, Manifest& out) {
       if (std::strcmp(perm, "storage") == 0) m.permStorage = true;
       else if (std::strcmp(perm, "prevent_sleep") == 0) m.permPreventSleep = true;
       else if (std::strcmp(perm, "network") == 0) m.permNetwork = true;
+      else if (std::strcmp(perm, "nearby") == 0) m.permNearby = true;
     }
   }
 
