@@ -93,6 +93,10 @@ struct Folder {
 const Folder* folders();
 int folderCount();
 
+// Rescan /.crosspoint/apps/ (extracting any dropped .xapp zips) and refresh
+// the dynamic Games/Apps folder tables. Safe to call whenever apps change.
+void refreshInstalledApps();
+
 // Open folder `index` from Home. Out of range is a no-op and logged.
 void openFolder(int index, GfxRenderer& renderer, MappedInputManager& mappedInput);
 

@@ -1,0 +1,21 @@
+{
+  "name": "wasm3",
+  "version": "0.5.0-xslate",
+  "description": "Lean PSRAM-backed WebAssembly interpreter core for XSlate SD-card apps",
+  "build": {
+    "flags": [
+      "-DM3_IN_IRAM",
+      "-Dd_m3HasWASI=0",
+      "-Dd_m3CodePageAlignSize=16384",
+      "-Dd_m3MaxFunctionStackHeight=2048",
+      "-Dd_m3MaxLinearMemoryPages=64",
+      "-Dd_m3VerboseErrorMessages=1",
+      "-Dd_m3HasPosixHost=0",
+      "-Dd_m3HasWin32Host=0",
+      "-Wno-unused-function",
+      "-Wno-unused-variable",
+      "-Wno-sign-compare",
+      "-Wno-maybe-uninitialized"
+    ]
+  }
+}

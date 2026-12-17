@@ -1,0 +1,16 @@
+{
+  "id": "xapp-demo",
+  "name": "WASM DEMO",
+  "version": "1.0.0",
+  "category": "game",
+  "subcategory": "demo",
+  "abi": 1,
+  "min_firmware": "2.0.0",
+  "author": "XSlate",
+  "description": "Pilot WebAssembly SD-card app verifying graphics, touch, buttons, and sandboxed storage.",
+  "controls": ["touch", "buttons"],
+  "memory_kb": 128,
+  "permissions": ["storage"],
+  "entry": "app.wasm",
+  "icon": "icon32.bin"
+}

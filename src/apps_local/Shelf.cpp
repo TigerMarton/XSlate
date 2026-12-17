@@ -6,12 +6,16 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <deque>
 #include <string>
+#include <vector>
 
 #include "../activities/ActivityManager.h"
 #include "ShelfFolderActivity.h"
 #include "ShelfHidden.h"
 #include "ShelfState.h"
+#include "runtime/WasmAppActivity.h"
+#include "runtime/XAppManifest.h"
 #include "battleship/BattleshipActivity.h"
 #include "calculator/CalculatorActivity.h"
 #include "checkers/CheckersActivity.h"
@@ -120,6 +124,61 @@ constexpr shelf::Folder kFolders[] = {
 
 constexpr int kFolderCount = static_cast<int>(sizeof(kFolders) / sizeof(kFolders[0]));
 
+// Dynamic folder tables: built-ins followed by SD-card .xapp packages.
+struct SdEntry {
+  xapp::Manifest manifest;
+  uint8_t iconBytes[128] = {};
+  freeink::Icon iconDesc = {};
+  bool hasCustomIcon = false;
+};
+
+std::deque<SdEntry> sdEntries[kFolderCount];
+std::vector<shelf::Item> mergedItems[kFolderCount];
+shelf::Folder runtimeFolders[kFolderCount] = {};
+bool sdAppsLoaded = false;
+
+void rebuildFolderTables() {
+  for (int f = 0; f < kFolderCount; ++f) {
+    mergedItems[f].clear();
+    mergedItems[f].reserve(static_cast<size_t>(kFolders[f].count) + sdEntries[f].size());
+    for (int i = 0; i < kFolders[f].count; ++i) {
+      mergedItems[f].push_back(kFolders[f].items[i]);
+    }
+    for (auto& sd : sdEntries[f]) {
+      if (sd.hasCustomIcon) {
+        sd.iconDesc = freeink::Icon{32, 32, 16, sd.iconBytes};
+      }
+      const freeink::Icon* ic = sd.hasCustomIcon ? &sd.iconDesc : kFolders[f].mark;
+      mergedItems[f].push_back(shelf::Item{sd.manifest.name.c_str(), ic, nullptr, false});
+    }
+    runtimeFolders[f] = kFolders[f];
+    runtimeFolders[f].items = mergedItems[f].data();
+    runtimeFolders[f].count = static_cast<int>(mergedItems[f].size());
+  }
+}
+
+void ensureSdAppsLoaded(const bool force = false) {
+  if (sdAppsLoaded && !force) return;
+  sdAppsLoaded = true;
+#if defined(ARDUINO_ARCH_ESP32) || defined(SIMULATOR)
+  xapp::extractPendingZips();
+  for (int f = 0; f < kFolderCount; ++f) {
+    sdEntries[f].clear();
+    const xapp::Category cat = (f == 0) ? xapp::Category::Game : xapp::Category::App;
+    auto list = xapp::scanInstalled(cat);
+    for (auto& m : list) {
+      SdEntry e;
+      e.manifest = std::move(m);
+      if (xapp::loadIcon32(e.manifest.iconPath, e.iconBytes)) {
+        e.hasCustomIcon = true;
+      }
+      sdEntries[f].push_back(std::move(e));
+    }
+  }
+#endif
+  rebuildFolderTables();
+}
+
 // An item with no icon draws a blank gutter and nothing says so. Caught at
 // compile time rather than in a test, because a test can be forgotten and this
 // cannot: a new row without an icon does not build.
@@ -218,8 +277,9 @@ static_assert(kFolderCount <= shelf::MAX_FOLDERS, "raise shelf::MAX_FOLDERS in S
 
 // Row limits as the registry stands now, for parseState's clamp.
 const int* itemLimits() {
+  ensureSdAppsLoaded();
   static int limits[shelf::MAX_FOLDERS] = {};
-  for (int i = 0; i < kFolderCount; ++i) limits[i] = kFolders[i].count - 1;
+  for (int i = 0; i < kFolderCount; ++i) limits[i] = runtimeFolders[i].count - 1;
   return limits;
 }
 
@@ -227,9 +287,10 @@ const int* itemLimits() {
 // place a title is turned back into a row, shared by wake and by the
 // autostart environment variable.
 bool findItemByTitle(const char* title, int& folder, int& item) {
+  ensureSdAppsLoaded();
   for (int f = 0; f < kFolderCount; ++f) {
-    for (int i = 0; i < kFolders[f].count; ++i) {
-      if (strcasecmp(kFolders[f].items[i].title, title) == 0) {
+    for (int i = 0; i < runtimeFolders[f].count; ++i) {
+      if (strcasecmp(runtimeFolders[f].items[i].title, title) == 0) {
         folder = f;
         item = i;
         return true;
@@ -345,15 +406,21 @@ bool replaceWith(std::unique_ptr<Activity> activity, const char* what) {
 
 namespace shelf {
 
-const Folder* folders() { return kFolders; }
+const Folder* folders() {
+  ensureSdAppsLoaded();
+  return runtimeFolders;
+}
 
 int folderCount() { return kFolderCount; }
+
+void refreshInstalledApps() { ensureSdAppsLoaded(true); }
 
 void openFolder(const int index, GfxRenderer& renderer, MappedInputManager& mappedInput) {
   if (index < 0 || index >= kFolderCount) {
     LOG_ERR("SHELF", "Bad folder index: %d", index);
     return;
   }
+  ensureSdAppsLoaded(true);
   // Opening a folder means nothing below it is open any more. Clearing here
   // rather than in leave() keeps the fact true even when a folder is reached by
   // some route that did not go through leave().
@@ -362,7 +429,7 @@ void openFolder(const int index, GfxRenderer& renderer, MappedInputManager& mapp
   ensureLoaded();
   saveIfChanged(index, state.resumeRow[index]);
   setOpenTitle(nullptr);
-  replaceWith(ShelfFolderActivity::create(renderer, mappedInput, index), kFolders[index].title);
+  replaceWith(ShelfFolderActivity::create(renderer, mappedInput, index), runtimeFolders[index].title);
 }
 
 bool openItem(const int folder, const int item, GfxRenderer& renderer, MappedInputManager& mappedInput) {
@@ -370,7 +437,8 @@ bool openItem(const int folder, const int item, GfxRenderer& renderer, MappedInp
     LOG_ERR("SHELF", "Bad folder index: %d", folder);
     return false;
   }
-  const Folder& parent = kFolders[folder];
+  ensureSdAppsLoaded();
+  const Folder& parent = runtimeFolders[folder];
   if (item < 0 || item >= parent.count) {
     LOG_ERR("SHELF", "Bad item index %d in %s", item, parent.title);
     return false;
@@ -382,7 +450,18 @@ bool openItem(const int folder, const int item, GfxRenderer& renderer, MappedInp
   homeReturn = true;
   saveIfChanged(folder, item);
   setOpenTitle(parent.items[item].title);
-  if (!replaceWith(parent.items[item].create(renderer, mappedInput), parent.items[item].title)) {
+
+  std::unique_ptr<Activity> activity;
+  if (parent.items[item].create != nullptr) {
+    activity = parent.items[item].create(renderer, mappedInput);
+  } else {
+    const int sdIdx = item - kFolders[folder].count;
+    if (sdIdx >= 0 && static_cast<size_t>(sdIdx) < sdEntries[folder].size()) {
+      activity = WasmAppActivity::create(renderer, mappedInput, sdEntries[folder][sdIdx].manifest);
+    }
+  }
+
+  if (!replaceWith(std::move(activity), parent.items[item].title)) {
     openFolderIndex = -1;
     setOpenTitle(nullptr);
     return false;
@@ -392,32 +471,34 @@ bool openItem(const int folder, const int item, GfxRenderer& renderer, MappedInp
 
 // A folder's titles and default-visibility flags, by row, for the conversions in ShelfHidden.h.
 auto titlesOf(const int folder) {
-  return [folder](const int i) { return kFolders[folder].items[i].title; };
+  return [folder](const int i) { return runtimeFolders[folder].items[i].title; };
 }
 
 auto defaultsOf(const int folder) {
-  return [folder](const int i) { return kFolders[folder].items[i].hiddenByDefault; };
+  return [folder](const int i) { return runtimeFolders[folder].items[i].hiddenByDefault; };
 }
 
 bool isHidden(const int folder, const int item) {
+  ensureSdAppsLoaded();
   if (folder < 0 || folder >= kFolderCount) return false;
-  if (item < 0 || item >= kFolders[folder].count) return false;
+  if (item < 0 || item >= runtimeFolders[folder].count) return false;
   ensureHiddenLoaded();
-  const Item& entry = kFolders[folder].items[item];
+  const Item& entry = runtimeFolders[folder].items[item];
   return hiddenItems.isHidden(entry.title, entry.hiddenByDefault);
 }
 
 void setHidden(const int folder, const int item, const bool hide) {
+  ensureSdAppsLoaded();
   if (folder < 0 || folder >= kFolderCount) {
     LOG_ERR("SHELF", "Bad folder index: %d", folder);
     return;
   }
-  if (item < 0 || item >= kFolders[folder].count) {
-    LOG_ERR("SHELF", "Bad item index %d in %s", item, kFolders[folder].title);
+  if (item < 0 || item >= runtimeFolders[folder].count) {
+    LOG_ERR("SHELF", "Bad item index %d in %s", item, runtimeFolders[folder].title);
     return;
   }
   ensureHiddenLoaded();
-  const Item& entry = kFolders[folder].items[item];
+  const Item& entry = runtimeFolders[folder].items[item];
   if (!hiddenItems.set(entry.title, hide, entry.hiddenByDefault)) return;
   LOG_INF("SHELF", "%s is now %s", entry.title, hide ? "hidden" : "shown");
   saveHiddenItems();
@@ -427,21 +508,24 @@ void setHidden(const int folder, const int item, const bool hide) {
 // ShelfHidden.h where a host test can reach it: this file cannot be built off a
 // device. All each one does here is bind the folder's titles to it.
 int shownCount(const int folder) {
+  ensureSdAppsLoaded();
   if (folder < 0 || folder >= kFolderCount) return 0;
   ensureHiddenLoaded();
-  return shownCountIn(hiddenItems, kFolders[folder].count, titlesOf(folder), defaultsOf(folder));
+  return shownCountIn(hiddenItems, runtimeFolders[folder].count, titlesOf(folder), defaultsOf(folder));
 }
 
 int shownItem(const int folder, const int row) {
+  ensureSdAppsLoaded();
   if (folder < 0 || folder >= kFolderCount) return -1;
   ensureHiddenLoaded();
-  return shownItemIn(hiddenItems, kFolders[folder].count, row, titlesOf(folder), defaultsOf(folder));
+  return shownItemIn(hiddenItems, runtimeFolders[folder].count, row, titlesOf(folder), defaultsOf(folder));
 }
 
 int shownRowFor(const int folder, const int item) {
+  ensureSdAppsLoaded();
   if (folder < 0 || folder >= kFolderCount) return 0;
   ensureHiddenLoaded();
-  return shownRowForIn(hiddenItems, kFolders[folder].count, item, titlesOf(folder), defaultsOf(folder));
+  return shownRowForIn(hiddenItems, runtimeFolders[folder].count, item, titlesOf(folder), defaultsOf(folder));
 }
 
 void autostartFromEnv(GfxRenderer& renderer, MappedInputManager& mappedInput) {
