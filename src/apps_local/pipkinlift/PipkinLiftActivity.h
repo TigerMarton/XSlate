@@ -20,6 +20,10 @@ class PipkinLiftActivity final : public Activity {
   void loop() override;
   void render(RenderLock&&) override;
 
+  bool preventAutoSleep() override {
+    return page_ == Page::Playing && mode_ == pipkinlift::PlayMode::RealTime;
+  }
+
  private:
   enum class Page : uint8_t { Title, Playing, Paused, Cast, Help, Scores, LevelWin, GameOver };
 
@@ -63,7 +67,7 @@ class PipkinLiftActivity final : public Activity {
   void recordScoreIfHigh();
   void startNewGame();
 
-  void drawPipkin(int speciesIdx, int x, int y, int scale, bool grumpy = false) const;
+  void drawPipkin(int speciesIdx, int x, int y, int frameIdx, int scale, bool grumpy = false) const;
   void drawHeart(int x, int y, int scale, bool filled) const;
   void drawButton(const Rect& r, const char* label, bool filled, int fontId = 0) const;
 
@@ -81,10 +85,12 @@ class PipkinLiftActivity final : public Activity {
 
   Page page_ = Page::Title;
   Page returnPage_ = Page::Title;
+  pipkinlift::PlayMode mode_ = pipkinlift::PlayMode::TurnBased;
   int menuCursor_ = 0;
   int castIdx_ = 0;
   bool newRecord_ = false;
   bool deepClean_ = false;
+  uint32_t lastTickMs_ = 0;
   uint32_t refreshCount_ = 0;
 
   pipkinlift::Engine engine_;

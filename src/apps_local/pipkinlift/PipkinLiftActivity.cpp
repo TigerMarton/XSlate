@@ -1,6 +1,7 @@
 #include "PipkinLiftActivity.h"
 
 #include <Arduino.h>
+#include <BoardConfig.h>
 #include <GfxRenderer.h>
 #include <HalStorage.h>
 #include <Memory.h>
@@ -21,6 +22,7 @@ namespace fui = freeink::ui;
 constexpr int kMargin = toybox::kMargin;
 constexpr int kGap = toybox::kGutter;
 constexpr uint32_t kDeepCleanEvery = 40;
+constexpr int kTitleMenuCount = 5;
 constexpr char kScorePath[] = "/.crosspoint/pipkinlift.cfg";
 constexpr char kLogTag[] = "PIPKINLIFT";
 
@@ -64,6 +66,7 @@ void PipkinLiftActivity::onEnter() {
   page_ = Page::Title;
   menuCursor_ = 0;
   deepClean_ = true;
+  lastTickMs_ = millis();
   requestUpdate();
 }
 
@@ -77,9 +80,11 @@ void PipkinLiftActivity::loadScores() {
   f.close();
   buf[n] = '\0';
   scores_.decode(buf);
+  mode_ = scores_.preferredMode;
 }
 
 void PipkinLiftActivity::saveScores() {
+  scores_.preferredMode = mode_;
   char buf[256] = {};
   const size_t len = scores_.encode(buf, sizeof(buf));
   if (len == 0) return;
@@ -95,9 +100,10 @@ void PipkinLiftActivity::recordScoreIfHigh() {
 }
 
 void PipkinLiftActivity::startNewGame() {
-  engine_.startNewGame(toybox::seed());
+  engine_.startNewGame(toybox::seed(), mode_);
   newRecord_ = false;
   page_ = Page::Playing;
+  lastTickMs_ = millis();
   deepClean_ = true;
   requestUpdate();
 }
@@ -140,11 +146,12 @@ PipkinLiftActivity::PlayLayout PipkinLiftActivity::computePlayLayout() const {
   return L;
 }
 
-void PipkinLiftActivity::drawPipkin(const int speciesIdx, const int x, const int y, const int scale,
+void PipkinLiftActivity::drawPipkin(const int speciesIdx, const int x, const int y, const int frameIdx, const int scale,
                                     const bool grumpy) const {
   const auto& sp = pipkinlift::kSpecies[std::clamp(speciesIdx, 0, pipkinlift::kSpeciesCount - 1)];
+  const int f = frameIdx & 1;
   for (int r = 0; r < pipkinlift::kSpriteSize; ++r) {
-    const char* row = sp.sprite[r];
+    const char* row = sp.frames[f][r];
     for (int c = 0; c < pipkinlift::kSpriteSize; ++c) {
       const char ch = row[c];
       if (ch == '.') continue;
@@ -232,9 +239,9 @@ void PipkinLiftActivity::renderTitle(const int sw, const int sh) const {
   const int groupW = spW * 3 + spGap * 2;
   const int sx = (sw - groupW) / 2;
   const int sy = boxY + boxH - spW - 14;
-  drawPipkin(0, sx, sy, spScale);
-  drawPipkin(4, sx + spW + spGap, sy, spScale);
-  drawPipkin(5, sx + (spW + spGap) * 2, sy, spScale);
+  drawPipkin(0, sx, sy, 0, spScale);
+  drawPipkin(4, sx + spW + spGap, sy, 0, spScale);
+  drawPipkin(5, sx + (spW + spGap) * 2, sy, 0, spScale);
 
   // Best score line
   char bestBuf[40];
@@ -244,12 +251,13 @@ void PipkinLiftActivity::renderTitle(const int sw, const int sh) const {
   toybox::drawCapsCentered(renderer, toybox::kTileFontId, (sw - bestW) / 2, bestY, toybox::kTileCut.lineHeight,
                            bestBuf, true);
 
-  // 4 menu buttons filling the lower half cleanly
-  static const char* const kLabels[4] = {"PLAY", "MEET THE PIPKINS", "HOW TO PLAY", "HIGH SCORES"};
-  const int menuTop = bestY + toybox::kTileCut.lineHeight + 18;
+  // 5 menu buttons filling the lower half cleanly
+  const char* modeLabel = (mode_ == pipkinlift::PlayMode::RealTime) ? "MODE: REAL-TIME" : "MODE: TURN-BASED";
+  const char* kLabels[kTitleMenuCount] = {"PLAY", modeLabel, "MEET THE PIPKINS", "HOW TO PLAY", "HIGH SCORES"};
+  const int menuTop = bestY + toybox::kTileCut.lineHeight + 14;
   const int menuAvail = sh - kMargin - menuTop;
-  const int btnH = std::min(84, (menuAvail - 3 * kGap) / 4);
-  for (int i = 0; i < 4; ++i) {
+  const int btnH = std::min(72, (menuAvail - (kTitleMenuCount - 1) * kGap) / kTitleMenuCount);
+  for (int i = 0; i < kTitleMenuCount; ++i) {
     const Rect r{kMargin, menuTop + i * (btnH + kGap), full, btnH};
     drawButton(r, kLabels[i], i == menuCursor_);
   }
@@ -371,7 +379,7 @@ void PipkinLiftActivity::renderPlaying(const int sw, const int) const {
   const int cabSpY = cabY + carH - cabSpW - 5;
   for (int i = 0; i < engine_.cabCount; ++i) {
     const int px = carX + 4 + i * (cabSpW + 1);
-    drawPipkin(engine_.cab[i].species, px, cabSpY, cabScale);
+    drawPipkin(engine_.cab[i].species, px, cabSpY, engine_.animFrame, cabScale);
   }
 
   // Closed sliding doors overlay (subtle diagonal stripe so you can still tell riders are onboard)
@@ -421,8 +429,9 @@ void PipkinLiftActivity::renderPlaying(const int sw, const int) const {
       const auto& p = engine_.waiting[f][i];
       const int sx = L.lobbyX + 4 + i * slotW;
       const int sy = floorLineY - 8 - spSize;
-      const int ratioPct = (p.patienceTurns * 100) / std::max<int>(1, p.maxPatienceTurns);
-      drawPipkin(p.species, sx, sy, spScale, ratioPct < 30);
+      const int ratioPct = (p.patience * 100) / std::max<int32_t>(1, p.maxPatience);
+      const int frame = (engine_.mode == pipkinlift::PlayMode::RealTime) ? (engine_.animFrame ^ (i & 1)) : 0;
+      drawPipkin(p.species, sx, sy, frame, spScale, ratioPct < 30);
 
       // Destination floor badge right beside the Pipkin
       const int tagX = sx + spSize + 2;
@@ -509,7 +518,7 @@ void PipkinLiftActivity::renderCast(const int sw, const int sh) const {
   const int portX = (sw - portSize) / 2;
   const int portY = top + toybox::kTileCut.lineHeight + 16;
   renderer.drawRect(portX, portY, portSize, portSize, 4, true);
-  drawPipkin(castIdx_, portX + 12, portY + 12, 10);
+  drawPipkin(castIdx_, portX + 12, portY + 12, 0, 10);
 
   // Name & role
   int y = portY + portSize + 20;
@@ -560,7 +569,7 @@ void PipkinLiftActivity::renderHelp(const int sw, const int sh) const {
       "- TAPPING YOUR CURRENT FLOOR OPENS IT.",
       "",
       "HOW TO SCORE:",
-      "- TURN-BASED: EACH MOVE COSTS 1 TURN.",
+      "- MODES: TURN-BASED OR LIVE REAL-TIME.",
       "- SOLID BLACK FLOOR = RIDER DROP-OFF.",
       "- DOT / ARROW = PIPKIN WAITING.",
       "- CAR HOLDS UP TO 4 PIPKINS AT ONCE.",
@@ -715,12 +724,17 @@ void PipkinLiftActivity::handleConfirm() {
       if (menuCursor_ == 0) {
         startNewGame();
       } else if (menuCursor_ == 1) {
+        mode_ = (mode_ == pipkinlift::PlayMode::TurnBased) ? pipkinlift::PlayMode::RealTime
+                                                           : pipkinlift::PlayMode::TurnBased;
+        saveScores();
+        requestUpdate();
+      } else if (menuCursor_ == 2) {
         returnPage_ = Page::Title;
         castIdx_ = 0;
         page_ = Page::Cast;
         deepClean_ = true;
         requestUpdate();
-      } else if (menuCursor_ == 2) {
+      } else if (menuCursor_ == 3) {
         returnPage_ = Page::Title;
         page_ = Page::Help;
         deepClean_ = true;
@@ -737,11 +751,13 @@ void PipkinLiftActivity::handleConfirm() {
       break;
     case Page::Paused:
       page_ = Page::Playing;
+      lastTickMs_ = millis();
       requestUpdate();
       break;
     case Page::LevelWin:
       engine_.initLevel(engine_.level + 1);
       page_ = Page::Playing;
+      lastTickMs_ = millis();
       deepClean_ = true;
       requestUpdate();
       break;
@@ -766,10 +782,10 @@ bool PipkinLiftActivity::handleTouch(const int x, const int y) {
   if (page_ == Page::Title) {
     const int boxY = toybox::kBodyTop + toybox::kLargeCut.inkHeight + 16;
     const int bestY = boxY + 128 + 14;
-    const int menuTop = bestY + toybox::kTileCut.lineHeight + 18;
+    const int menuTop = bestY + toybox::kTileCut.lineHeight + 14;
     const int menuAvail = sh - kMargin - menuTop;
-    const int btnH = std::min(84, (menuAvail - 3 * kGap) / 4);
-    for (int i = 0; i < 4; ++i) {
+    const int btnH = std::min(72, (menuAvail - (kTitleMenuCount - 1) * kGap) / kTitleMenuCount);
+    for (int i = 0; i < kTitleMenuCount; ++i) {
       const Rect r{kMargin, menuTop + i * (btnH + kGap), full, btnH};
       if (r.contains(x, y)) {
         menuCursor_ = i;
@@ -922,9 +938,12 @@ void PipkinLiftActivity::loop() {
     touched = mappedInput.wasScreenTapped(tx, ty);
   }
 
-  if (!back && !up && !down && !left && !right && !confirm && !touched) return;
+  const bool hasInput = back || up || down || left || right || confirm || touched;
+  const bool liveTickActive = (playing && mode_ == pipkinlift::PlayMode::RealTime);
+  if (!hasInput && !liveTickActive) return;
 
-  RenderLock lock(RenderLock::Mode::Blocking);
+  RenderLock lock(hasInput ? RenderLock::Mode::Blocking : RenderLock::Mode::Try);
+  if (!lock.ownsLock()) return;
 
   if (back) {
     if (page_ == Page::Playing) {
@@ -932,6 +951,7 @@ void PipkinLiftActivity::loop() {
       requestUpdate();
     } else if (page_ == Page::Paused) {
       page_ = Page::Playing;
+      lastTickMs_ = millis();
       requestUpdate();
     } else {
       page_ = (page_ == Page::Cast || page_ == Page::Help || page_ == Page::Scores) ? returnPage_ : Page::Title;
@@ -943,13 +963,17 @@ void PipkinLiftActivity::loop() {
 
   if (page_ == Page::Title) {
     if (up) {
-      menuCursor_ = (menuCursor_ + 3) % 4;
+      menuCursor_ = (menuCursor_ + kTitleMenuCount - 1) % kTitleMenuCount;
       requestUpdate();
       return;
     }
     if (down) {
-      menuCursor_ = (menuCursor_ + 1) % 4;
+      menuCursor_ = (menuCursor_ + 1) % kTitleMenuCount;
       requestUpdate();
+      return;
+    }
+    if ((left || right) && menuCursor_ == 1) {
+      handleConfirm();
       return;
     }
   } else if (page_ == Page::Cast) {
@@ -981,6 +1005,17 @@ void PipkinLiftActivity::loop() {
   if (touched) {
     if (handleTouch(tx, ty) && swallowOnHandle) {
       mappedInput.swallowCurrentTouch();
+    }
+    return;
+  }
+
+  if (liveTickActive) {
+    const uint32_t tickIntervalMs = BoardConfig::isEegoA4() ? 2000u : 1500u;
+    const uint32_t now = millis();
+    if (now - lastTickMs_ >= tickIntervalMs) {
+      const int32_t elapsed = static_cast<int32_t>(std::min<uint32_t>(now - lastTickMs_, 4000u));
+      lastTickMs_ = now;
+      applyActionResult(engine_.advanceMs(elapsed));
     }
   }
 }

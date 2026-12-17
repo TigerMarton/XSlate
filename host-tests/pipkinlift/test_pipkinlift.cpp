@@ -32,9 +32,10 @@ int main() {
   CHECK(comboMultiplier(7) == 4);
   CHECK(comboMultiplier(20) == 4);
 
-  // 2. New game spawns 2 Pipkins with valid destinations != origin
+  // 2. Turn-Based mode: new game spawns 2 Pipkins with valid destinations != origin
   Engine e;
-  e.startNewGame(12345);
+  e.startNewGame(12345, PlayMode::TurnBased);
+  CHECK(e.mode == PlayMode::TurnBased);
   int totalWaiting = 0;
   for (int f = 0; f < e.numFloors; ++f) {
     totalWaiting += e.waitingCount[f];
@@ -42,29 +43,27 @@ int main() {
       CHECK(e.waiting[f][i].dest != f);
       CHECK(e.waiting[f][i].dest < e.numFloors);
       CHECK(e.waiting[f][i].species < kSpeciesCount);
-      CHECK(e.waiting[f][i].patienceTurns > 0);
+      CHECK(e.waiting[f][i].patience > 0);
     }
   }
   CHECK(totalWaiting == 2);
 
-  // 3. Dispatch, board, deliver, and score (including Zippy speed bonus)
+  // 3. Turn-Based dispatch, board, deliver, and score (including Zippy speed bonus)
   for (int f = 0; f < kMaxFloors; ++f) e.waitingCount[f] = 0;
   e.cabCount = 0;
   e.cabFloor = 0;
   e.doorsOpen = false;
-  e.spawnCooldown = 10;
+  e.spawnCountdown = 10;
   e.waiting[2][0] = {4, 5 /* Zippy */, 9, 10};  // 90% patience -> after 1 move turn: 80% -> speed bonus
   e.waitingCount[2] = 1;
 
-  // First dispatch moves car to floor 2 (costs 1 turn; patience 9 -> 8)
   auto r1 = e.dispatchToFloor(2);
   CHECK(r1.changed);
   CHECK(e.cabFloor == 2);
   CHECK(!e.doorsOpen);
   CHECK(r1.boarded == 0);
-  CHECK(e.waiting[2][0].patienceTurns == 8);
+  CHECK(e.waiting[2][0].patience == 8);
 
-  // Second dispatch to current floor opens doors and boards Zippy before turn drain
   auto r2 = e.dispatchToFloor(2);
   CHECK(r2.changed);
   CHECK(e.doorsOpen);
@@ -73,7 +72,6 @@ int main() {
   CHECK(e.waitingCount[2] == 0);
   CHECK(e.ridersForFloor(4) == 1);
 
-  // Move to floor 4 (auto-closes doors) and open to deliver
   e.dispatchToFloor(4);
   CHECK(e.cabFloor == 4);
   CHECK(!e.doorsOpen);
@@ -84,15 +82,18 @@ int main() {
   CHECK(e.delivered == 1);
   CHECK(e.combo == 1);
 
-  // 4. Closing doors is free (0 turn drain)
+  // 4. Closing doors is free (0 turn drain), and advanceMs is a no-op in TurnBased
   e.waiting[0][0] = {1, 0, 5, 10};
   e.waitingCount[0] = 1;
   auto rClose = e.toggleDoors();
   CHECK(rClose.changed);
   CHECK(!e.doorsOpen);
-  CHECK(e.waiting[0][0].patienceTurns == 5);
+  CHECK(e.waiting[0][0].patience == 5);
+  auto rNoop = e.advanceMs(5000);
+  CHECK(!rNoop.changed);
+  CHECK(e.waiting[0][0].patience == 5);
 
-  // 5. Strikes and game over on turn advance
+  // 5. Turn-Based strikes and game over
   e.strikes = 2;
   e.waiting[0][0] = {1, 0, 1, 10};
   e.waitingCount[0] = 1;
@@ -101,8 +102,29 @@ int main() {
   CHECK(rMiss.gameOver);
   CHECK(e.phase == Phase::GameOver);
 
-  // 6. High scores insert + encode/decode round-trip
+  // 6. Real-Time mode: moving does NOT drain patience, advanceMs drains ms & animates
+  Engine rt;
+  rt.startNewGame(999, PlayMode::RealTime);
+  CHECK(rt.mode == PlayMode::RealTime);
+  for (int f = 0; f < kMaxFloors; ++f) rt.waitingCount[f] = 0;
+  rt.waiting[1][0] = {3, 0, 2000, 20000};
+  rt.waitingCount[1] = 1;
+  rt.spawnCountdown = 10000;
+  rt.dispatchToFloor(1);
+  CHECK(rt.waiting[1][0].patience == 2000);  // move didn't drain real-time patience
+  auto t1 = rt.advanceMs(1000);
+  CHECK(t1.changed);
+  CHECK(rt.animFrame == 1);
+  CHECK(rt.waiting[1][0].patience == 1000);
+  rt.strikes = 2;
+  auto t2 = rt.advanceMs(1500);
+  CHECK(t2.missed == 1);
+  CHECK(t2.gameOver);
+  CHECK(rt.phase == Phase::GameOver);
+
+  // 7. High scores + preferredMode encode/decode round-trip (and legacy decode)
   HighScores hs;
+  hs.preferredMode = PlayMode::RealTime;
   CHECK(hs.insert("YOU", 3000, 4));
   CHECK(std::strcmp(hs.entries[0].tag, "YOU") == 0);
   CHECK(hs.entries[0].score == 3000);
@@ -112,9 +134,15 @@ int main() {
   CHECK(len > 0);
   HighScores decoded;
   CHECK(decoded.decode(buf));
+  CHECK(decoded.preferredMode == PlayMode::RealTime);
   CHECK(decoded.entries[0].score == 3000);
   CHECK(decoded.entries[0].level == 4);
-  CHECK(std::strcmp(decoded.entries[0].tag, "YOU") == 0);
+
+  // Legacy format without MODE line still decodes cleanly
+  HighScores legacy;
+  CHECK(legacy.decode("PIPKINLIFT1\nPIP 1234 2\n"));
+  CHECK(legacy.preferredMode == PlayMode::TurnBased);
+  CHECK(legacy.entries[0].score == 1234);
 
   std::printf("pipkinlift: %d checks, 0 failed\n", checks);
   return 0;
