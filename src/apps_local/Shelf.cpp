@@ -14,6 +14,7 @@
 #include "ShelfFolderActivity.h"
 #include "ShelfHidden.h"
 #include "ShelfState.h"
+#include "runtime/AppStoreActivity.h"
 #include "runtime/WasmAppActivity.h"
 #include "runtime/XAppManifest.h"
 #include "battleship/BattleshipActivity.h"
@@ -93,7 +94,7 @@ constexpr shelf::Item kGames[] = {
     {"TABLETOP", &icon_tabletop_32, &TabletopActivity::create},
     {"EINKBOY", &icon_einkboy_32, &EinkBoyActivity::create, true},
     {"TRAIN TRACKS", &icon_traintracks_32, &TrainTracksActivity::create},
-    {"PIPKIN LIFT", &icon_pipkinlift_32, &PipkinLiftActivity::create},
+    {"GET MORE GAMES", &icon_games_32, &AppStoreActivity::createGamesStore},
 };
 constexpr shelf::Item kApps[] = {
     {"STUDY", &icon_study_32, &StudyActivity::create},
@@ -111,6 +112,7 @@ constexpr shelf::Item kApps[] = {
     // Appended so no row above it moves.
     {"POMODORO", &icon_pomodoro_32, &PomodoroActivity::create},
     {"SIGN", &icon_sign_32, &SignActivity::create},
+    {"GET MORE APPS", &icon_apps_32, &AppStoreActivity::createAppsStore},
 };
 
 // The two rows Home grows, in reading order. Titles are Title Case because

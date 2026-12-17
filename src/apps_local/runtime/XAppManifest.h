@@ -56,4 +56,10 @@ std::vector<Manifest> scanInstalled(Category category);
 // Load a 32x32 1bpp icon (128 bytes) into outBuf; returns false if missing/invalid.
 bool loadIcon32(const std::string& iconPath, uint8_t outBuf[128]);
 
+// Verify a file on SD against an expected 64-char hex SHA-256 string (case-insensitive).
+bool verifyFileSha256(const std::string& filePath, const std::string& expectedHex);
+
+// Remove an installed package directory (/.crosspoint/apps/<games|apps>/<id>).
+bool uninstallApp(Category category, const std::string& id);
+
 }  // namespace xapp

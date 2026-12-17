@@ -5,6 +5,10 @@
 #include <Logging.h>
 #include <ZipFile.h>
 
+#if defined(ARDUINO_ARCH_ESP32) || defined(ESP_PLATFORM)
+#include <mbedtls/sha256.h>
+#endif
+
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
@@ -284,6 +288,71 @@ bool loadIcon32(const std::string& iconPath, uint8_t outBuf[128]) {
   const size_t n = f.read(outBuf, 128);
   f.close();
   return n == 128;
+}
+
+bool verifyFileSha256(const std::string& filePath, const std::string& expectedHex) {
+  if (expectedHex.size() != 64) return false;
+#if defined(ARDUINO_ARCH_ESP32) || defined(ESP_PLATFORM)
+  HalFile f;
+  if (!Storage.openFileForRead(kLogTag, filePath.c_str(), f)) return false;
+  mbedtls_sha256_context ctx;
+  mbedtls_sha256_init(&ctx);
+  mbedtls_sha256_starts(&ctx, 0);
+  uint8_t buf[1024];
+  while (true) {
+    const size_t n = f.read(buf, sizeof(buf));
+    if (n == 0) break;
+    mbedtls_sha256_update(&ctx, buf, n);
+  }
+  f.close();
+  uint8_t digest[32] = {};
+  mbedtls_sha256_finish(&ctx, digest);
+  mbedtls_sha256_free(&ctx);
+
+  static const char kHex[] = "0123456789abcdef";
+  char actual[65];
+  for (int i = 0; i < 32; ++i) {
+    actual[i * 2] = kHex[(digest[i] >> 4) & 0xF];
+    actual[i * 2 + 1] = kHex[digest[i] & 0xF];
+  }
+  actual[64] = '\0';
+  for (int i = 0; i < 64; ++i) {
+    if (std::tolower(static_cast<unsigned char>(expectedHex[i])) != actual[i]) {
+      LOG_ERR(kLogTag, "SHA256 mismatch: expected %.12s..., got %.12s...", expectedHex.c_str(), actual);
+      return false;
+    }
+  }
+  return true;
+#else
+  (void)filePath;
+  return true;
+#endif
+}
+
+bool uninstallApp(const Category category, const std::string& id) {
+  if (!isSafeId(id)) return false;
+  const char* root = (category == Category::App) ? kToolsDir : kGamesDir;
+  const std::string dirPath = std::string(root) + "/" + id;
+  HalFile dir = Storage.open(dirPath.c_str());
+  if (!dir || !dir.isDirectory()) return false;
+
+  std::vector<std::string> files;
+  while (true) {
+    HalFile entry = dir.openNextFile();
+    if (!entry) break;
+    if (!entry.isDirectory()) {
+      char nameBuf[128] = {};
+      entry.getName(nameBuf, sizeof(nameBuf));
+      if (nameBuf[0]) files.push_back(dirPath + "/" + nameBuf);
+    }
+    entry.close();
+  }
+  dir.close();
+
+  for (const auto& fp : files) Storage.remove(fp.c_str());
+  const bool ok = Storage.rmdir(dirPath.c_str());
+  LOG_INF(kLogTag, "Uninstalled %s (%s)", id.c_str(), ok ? "ok" : "partial");
+  return ok;
 }
 
 }  // namespace xapp
