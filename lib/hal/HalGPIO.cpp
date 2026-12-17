@@ -15,6 +15,7 @@
 #include <BoardT5S3.h>
 #endif
 #if FREEINK_DEVICE_PICCO && FREEINK_TOUCH_TMA525C
+#include <Wire.h>
 #include <driver/gpio.h>
 #include <driver/rtc_io.h>
 #endif
@@ -169,6 +170,47 @@ void HalGPIO::begin() {
   }
 #endif
   inputMgr.begin();
+
+#if FREEINK_DEVICE_PICCO && FREEINK_TOUCH_TMA525C
+  // Parade TMA525C recovery on boot: after USB resets or deep-sleep wakes,
+  // the controller can answer I2C power-on/sysinfo while its analog scan
+  // baseline is wedged. Running SUSPEND_SCANNING -> CALIBRATE_IDACS ->
+  // INITIALIZE_BASELINES -> RESUME_SCANNING (~380 ms) guarantees live touch
+  // on every boot without needing a stock firmware reflash.
+  if (inputMgr.hasTouch()) {
+    const auto& t = BoardConfig::ACTIVE.touch;
+    auto drain = [&]() {
+      if (t.irq < 0 || digitalRead(t.irq) != LOW) return;
+      Wire.requestFrom(static_cast<uint8_t>(t.i2cAddress), static_cast<size_t>(2));
+      uint16_t len = 0;
+      if (Wire.available() >= 2) {
+        len = static_cast<uint16_t>(Wire.read()) | (static_cast<uint16_t>(Wire.read()) << 8);
+      }
+      if (len >= 2 && len <= 128) {
+        Wire.requestFrom(static_cast<uint8_t>(t.i2cAddress), static_cast<size_t>(len));
+        while (Wire.available()) (void)Wire.read();
+      }
+    };
+    auto sendPip = [&](const uint8_t* cmd, const size_t len, const unsigned long waitMs) {
+      Wire.beginTransmission(t.i2cAddress);
+      Wire.write(cmd, len);
+      if (Wire.endTransmission() != 0) return;
+      const unsigned long t0 = millis();
+      while (millis() - t0 < waitMs && t.irq >= 0 && digitalRead(t.irq) != LOW) delay(2);
+      drain();
+    };
+    static constexpr uint8_t kSuspend[] = {0x04, 0x00, 0x05, 0x00, 0x2F, 0x00, 0x03};
+    static constexpr uint8_t kCalIdac[] = {0x04, 0x00, 0x06, 0x00, 0x2F, 0x00, 0x28, 0x00};
+    static constexpr uint8_t kInitBase[] = {0x04, 0x00, 0x06, 0x00, 0x2F, 0x00, 0x29, 0x07};
+    static constexpr uint8_t kResume[] = {0x04, 0x00, 0x05, 0x00, 0x2F, 0x00, 0x04};
+    sendPip(kSuspend, sizeof(kSuspend), 500);
+    sendPip(kCalIdac, sizeof(kCalIdac), 1500);
+    sendPip(kInitBase, sizeof(kInitBase), 1000);
+    sendPip(kResume, sizeof(kResume), 500);
+    for (int i = 0; i < 4 && t.irq >= 0 && digitalRead(t.irq) == LOW; ++i) drain();
+    LOG_INF("INPUT", "Picco touch calibrated and resumed");
+  }
+#endif
 
   // InputManager::begin() returns void, and the touch probe inside it can fail
   // silently: if the GT911 answers on neither candidate I2C address the SDK
