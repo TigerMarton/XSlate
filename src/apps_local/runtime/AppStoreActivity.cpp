@@ -219,7 +219,12 @@ bool AppStoreActivity::parseCatalogFile(const char* path) {
 }
 
 void AppStoreActivity::fetchCatalog() {
-  const std::string url = catalogUrl();
+  std::string url = catalogUrl();
+  char bust[32];
+  std::snprintf(bust, sizeof(bust), "%ct=%lu",
+                url.find('?') == std::string::npos ? '?' : '&',
+                static_cast<unsigned long>(millis()));
+  url += bust;
   LOG_INF(kLogTag, "Fetching catalog: %s", url.c_str());
   const auto err = HttpDownloader::downloadToFile(url, kCatalogTmpPath);
   if (err == HttpDownloader::OK && parseCatalogFile(kCatalogTmpPath)) {

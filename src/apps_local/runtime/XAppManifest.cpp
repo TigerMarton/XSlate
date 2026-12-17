@@ -3,6 +3,7 @@
 #include <ArduinoJson.h>
 #include <HalStorage.h>
 #include <Logging.h>
+#include <Print.h>
 #include <ZipFile.h>
 
 #if defined(ARDUINO_ARCH_ESP32) || defined(ESP_PLATFORM)
@@ -61,6 +62,31 @@ bool writeBufferToFile(const std::string& path, const uint8_t* data, const size_
   f.close();
   return written == len;
 }
+
+class HalFilePrint final : public Print {
+ public:
+  explicit HalFilePrint(HalFile& f, size_t maxBytes) : file_(f), maxBytes_(maxBytes) {}
+  size_t write(uint8_t b) override { return write(&b, 1); }
+  size_t write(const uint8_t* buf, size_t size) override {
+    if (failed_ || size == 0) return failed_ ? 0 : size;
+    if (written_ + size > maxBytes_) {
+      failed_ = true;
+      return 0;
+    }
+    const size_t n = file_.write(buf, size);
+    written_ += n;
+    if (n != size) failed_ = true;
+    return n;
+  }
+  size_t bytesWritten() const { return written_; }
+  bool ok() const { return !failed_ && written_ > 0; }
+
+ private:
+  HalFile& file_;
+  size_t maxBytes_;
+  size_t written_ = 0;
+  bool failed_ = false;
+};
 
 }  // namespace
 
@@ -180,14 +206,20 @@ bool installXappZip(const std::string& zipPath, Manifest* outManifest) {
   std::free(manifestBytes);
 
   if (ok) {
-    size_t wasmLen = 0;
-    uint8_t* wasmBytes = zip.readFileToMemory(m.entry.c_str(), &wasmLen, false);
-    if (!wasmBytes || wasmLen == 0 || wasmLen > kMaxWasmBytes) {
-      if (wasmBytes) std::free(wasmBytes);
+    const std::string wasmOutPath = targetDir + "/" + m.entry;
+    HalFile wf;
+    if (!Storage.openFileForWrite(kLogTag, wasmOutPath.c_str(), wf)) {
+      LOG_ERR(kLogTag, "Failed to open %s for writing", wasmOutPath.c_str());
       ok = false;
     } else {
-      ok = writeBufferToFile(targetDir + "/" + m.entry, wasmBytes, wasmLen);
-      std::free(wasmBytes);
+      HalFilePrint sink(wf, kMaxWasmBytes);
+      const bool streamed = zip.readFileToStream(m.entry.c_str(), sink, 4096);
+      wf.close();
+      if (!streamed || !sink.ok()) {
+        LOG_ERR(kLogTag, "Failed to extract %s (%zu bytes)", m.entry.c_str(), sink.bytesWritten());
+        Storage.remove(wasmOutPath.c_str());
+        ok = false;
+      }
     }
   }
 
