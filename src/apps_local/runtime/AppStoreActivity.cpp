@@ -30,9 +30,31 @@ constexpr char kDownloadTmpPath[] = "/.crosspoint/.xapp_dl.xapp";
 
 constexpr int kMargin = toybox::kMargin;
 constexpr int kGap = toybox::kGutter;
-constexpr int kTabH = 54;
-constexpr int kRowH = 74;
-constexpr int kFooterH = 74;
+constexpr int kTabH = 50;
+constexpr int kSearchH = 44;
+constexpr int kRowH = 72;
+constexpr int kPageBarH = 44;
+constexpr int kFooterH = 62;
+constexpr fui::ActionId kActionSearchKey = 9001;
+constexpr size_t kMaxSearchLen = 24;
+
+bool containsCaseInsensitive(const std::string& haystack, const std::string& needle) {
+  if (needle.empty()) return true;
+  if (needle.size() > haystack.size()) return false;
+  for (size_t i = 0; i + needle.size() <= haystack.size(); ++i) {
+    bool match = true;
+    for (size_t j = 0; j < needle.size(); ++j) {
+      const int a = std::toupper(static_cast<unsigned char>(haystack[i + j]));
+      const int b = std::toupper(static_cast<unsigned char>(needle[j]));
+      if (a != b) {
+        match = false;
+        break;
+      }
+    }
+    if (match) return true;
+  }
+  return false;
+}
 
 }  // namespace
 
@@ -265,15 +287,47 @@ std::vector<int> AppStoreActivity::filteredIndices() const {
   std::vector<int> out;
   for (size_t i = 0; i < catalog_.size(); ++i) {
     const auto& pkg = catalog_[i];
+    bool inTab = false;
     if (tab_ == Tab::Games && pkg.category == xapp::Category::Game) {
-      out.push_back(static_cast<int>(i));
+      inTab = true;
     } else if (tab_ == Tab::Apps && pkg.category == xapp::Category::App) {
-      out.push_back(static_cast<int>(i));
+      inTab = true;
     } else if (tab_ == Tab::Installed && findInstalled(pkg.id, pkg.category) != nullptr) {
-      out.push_back(static_cast<int>(i));
+      inTab = true;
     }
+    if (!inTab) continue;
+    if (!searchQuery_.empty()) {
+      const bool hit = containsCaseInsensitive(pkg.name, searchQuery_) ||
+                       containsCaseInsensitive(pkg.id, searchQuery_) ||
+                       containsCaseInsensitive(pkg.subcategory, searchQuery_) ||
+                       containsCaseInsensitive(pkg.summary, searchQuery_);
+      if (!hit) continue;
+    }
+    out.push_back(static_cast<int>(i));
   }
   return out;
+}
+
+int AppStoreActivity::listRowsPerPage(const int sh, const int itemCount) const {
+  const int listTop = toybox::kBodyTop + kTabH + kGap + kSearchH + kGap;
+  const int fy = sh - kMargin - kFooterH;
+  const int whole = std::max(1, (fy - kGap - listTop) / (kRowH + 8));
+  if (itemCount <= whole) return whole;
+  const int paged = std::max(1, (fy - kGap - kPageBarH - kGap - listTop) / (kRowH + 8));
+  return paged;
+}
+
+void AppStoreActivity::stepPage(const int delta) {
+  const auto items = filteredIndices();
+  if (items.empty()) return;
+  const int sh = renderer.getScreenHeight();
+  const int perPage = listRowsPerPage(sh, static_cast<int>(items.size()));
+  const int pageCount = (static_cast<int>(items.size()) + perPage - 1) / perPage;
+  if (pageCount <= 1) return;
+  const int curPage = selectedRow_ / perPage;
+  const int nextPage = (curPage + delta + pageCount) % pageCount;
+  selectedRow_ = nextPage * perPage;
+  requestUpdate();
 }
 
 void AppStoreActivity::clampSelection() {
@@ -311,20 +365,42 @@ void AppStoreActivity::renderTabs(const int sw) const {
 void AppStoreActivity::renderList(const int sw, const int sh) const {
   renderTabs(sw);
   const int full = sw - 2 * kMargin;
-  const int listTop = toybox::kBodyTop + kTabH + kGap + 4;
-  const int listBottom = sh - kMargin - kFooterH - kGap;
-  const int perPage = std::max(1, (listBottom - listTop) / (kRowH + 8));
+  const int searchY = toybox::kBodyTop + kTabH + kGap;
+  const int clearW = 54;
+
+  // Search bar row
+  if (searchQuery_.empty()) {
+    renderer.drawRect(kMargin, searchY, full, kSearchH, 2, true);
+    toybox::drawCapsCentered(renderer, toybox::kTileFontId, kMargin + 14, searchY, kSearchH, "SEARCH CATALOG...", true);
+  } else {
+    const int boxW = full - clearW - kGap;
+    renderer.drawRect(kMargin, searchY, boxW, kSearchH, 2, true);
+    const std::string lbl = "SEARCH: " + searchQuery_;
+    toybox::drawCapsCentered(renderer, toybox::kTileFontId, kMargin + 14, searchY, kSearchH, lbl.c_str(), true);
+    drawButton({kMargin + boxW + kGap, searchY, clearW, kSearchH}, "X", true, toybox::kTileFontId);
+  }
 
   const auto items = filteredIndices();
+  const int itemCount = static_cast<int>(items.size());
+  const int perPage = listRowsPerPage(sh, itemCount);
+  const int pageCount = itemCount > 0 ? (itemCount + perPage - 1) / perPage : 1;
+  const int page = itemCount > 0 ? std::min(pageCount - 1, selectedRow_ / perPage) : 0;
+
+  const int fy = sh - kMargin - kFooterH;
+  const int listTop = searchY + kSearchH + kGap;
+  const int pageBarY = fy - kGap - kPageBarH;
+  const int listBottom = (pageCount > 1) ? (pageBarY - kGap) : (fy - kGap);
+
   if (items.empty()) {
-    const char* msg = (tab_ == Tab::Installed) ? "NO SD APPS INSTALLED YET." : "NO PACKAGES IN THIS CATEGORY.";
+    const char* msg = !searchQuery_.empty()
+                          ? "NO MATCHING PACKAGES."
+                          : (tab_ == Tab::Installed ? "NO SD APPS INSTALLED YET." : "NO PACKAGES IN THIS CATEGORY.");
     const int mw = renderer.getTextWidth(toybox::kTileFontId, msg);
     toybox::drawCapsCentered(renderer, toybox::kTileFontId, (sw - mw) / 2, (listTop + listBottom) / 2 - 16, 32, msg,
                              true);
   } else {
-    const int page = selectedRow_ / perPage;
     const int start = page * perPage;
-    const int end = std::min(static_cast<int>(items.size()), start + perPage);
+    const int end = std::min(itemCount, start + perPage);
     for (int r = start; r < end; ++r) {
       const auto& pkg = catalog_[items[r]];
       const int y = listTop + (r - start) * (kRowH + 8);
@@ -339,7 +415,7 @@ void AppStoreActivity::renderList(const int sw, const int sh) const {
       toybox::drawCapsCentered(renderer, toybox::kUiFontId, kMargin + 14, y + 6, 34, pkg.name.c_str(), !sel);
       char sub[48];
       std::snprintf(sub, sizeof(sub), "V%s  %s", pkg.version.c_str(), pkg.author.c_str());
-      toybox::drawCapsCentered(renderer, toybox::kTileFontId, kMargin + 14, y + 42, 24, sub, !sel);
+      toybox::drawCapsCentered(renderer, toybox::kTileFontId, kMargin + 14, y + 40, 24, sub, !sel);
 
       // Right badge: INSTALLED / UPDATE / size
       const auto* inst = findInstalled(pkg.id, pkg.category);
@@ -355,11 +431,64 @@ void AppStoreActivity::renderList(const int sw, const int sh) const {
     }
   }
 
+  // Shelf-style numbered page bar when multiple pages exist
+  if (pageCount > 1) {
+    constexpr int kPitch = 44;
+    const int pitch = (kPitch * pageCount <= full) ? kPitch : std::max(28, full / pageCount);
+    const int clusterX = kMargin + (full - pitch * pageCount) / 2;
+    for (int p = 0; p < pageCount; ++p) {
+      const int cx = clusterX + p * pitch + 2;
+      const int cw = pitch - 4;
+      const int cy = pageBarY + 2;
+      const int ch = kPageBarH - 4;
+      const bool here = (p == page);
+      if (here) {
+        renderer.fillRect(cx, cy, cw, ch, true);
+      } else {
+        renderer.drawRect(cx, cy, cw, ch, 2, true);
+      }
+      char num[8];
+      std::snprintf(num, sizeof(num), "%d", p + 1);
+      const int nw = renderer.getTextWidth(toybox::kUiFontId, num);
+      toybox::drawCapsCentered(renderer, toybox::kUiFontId, cx + (cw - nw) / 2, cy, ch, num, !here);
+    }
+  }
+
   // Footer: REFRESH | BACK
-  const int fy = sh - kMargin - kFooterH;
   const int half = (full - kGap) / 2;
   drawButton({kMargin, fy, half, kFooterH}, "REFRESH", false, toybox::kUiFontId);
   drawButton({kMargin + half + kGap, fy, half, kFooterH}, "BACK", true, toybox::kUiFontId);
+}
+
+void AppStoreActivity::renderSearch(const int sw, const int sh) {
+  const int full = sw - 2 * kMargin;
+  const fui::KeyboardLayout& layout =
+      fui::builtinKeyboardLayout(fui::KeyboardLayoutId::QwertyEn, false, searchSymbols_, true, false);
+  const fui::Rect kbRect = toybox::searchKeyboardRect(renderer, layout);
+
+  const int fieldY = toybox::kBodyTop + 12;
+  const int fieldH = 68;
+  renderer.drawRect(kMargin, fieldY, full, fieldH, 3, true);
+  const std::string shown = searchQuery_.empty() ? "TYPE TO SEARCH..." : (searchQuery_ + "_");
+  toybox::drawCapsCentered(renderer, toybox::kLargeFontId, kMargin + 16, fieldY, fieldH, shown.c_str(), true);
+
+  const auto matches = filteredIndices();
+  char info[48];
+  std::snprintf(info, sizeof(info), "%u MATCH%s", static_cast<unsigned>(matches.size()),
+                matches.size() == 1 ? "" : "ES");
+  toybox::drawCapsCentered(renderer, toybox::kTileFontId, kMargin, fieldY + fieldH + 16, 30, info, true);
+
+  // Action buttons above keyboard: CLEAR | DONE
+  const int btnH = 52;
+  const int btnY = std::min(static_cast<int>(kbRect.y) - btnH - 16, fieldY + fieldH + 62);
+  const int half = (full - kGap) / 2;
+  drawButton({kMargin, btnY, half, btnH}, "CLEAR", false, toybox::kUiFontId);
+  drawButton({kMargin + half + kGap, btnY, half, btnH}, "DONE", true, toybox::kUiFontId);
+
+  (void)sh;
+  kbInteractions_.clear();
+  toybox::drawSearchKeyboard(renderer, layout, searchSymbols_, kActionSearchKey, kbInteractions_);
+  kbReady_ = true;
 }
 
 void AppStoreActivity::renderDetail(const int sw, const int sh) const {
@@ -403,9 +532,10 @@ void AppStoreActivity::renderDetail(const int sw, const int sh) const {
 
   y += 12;
   char perms[64];
-  std::snprintf(perms, sizeof(perms), "BY %s   PERMS:%s%s%s", pkg.author.c_str(),
+  std::snprintf(perms, sizeof(perms), "BY %s   PERMS:%s%s%s%s", pkg.author.c_str(),
                 pkg.hasStoragePerm ? " SAVE" : "", pkg.hasSleepPerm ? " AWAKE" : "",
-                (!pkg.hasStoragePerm && !pkg.hasSleepPerm) ? " NONE" : "");
+                pkg.hasNetPerm ? " NET" : "",
+                (!pkg.hasStoragePerm && !pkg.hasSleepPerm && !pkg.hasNetPerm) ? " NONE" : "");
   toybox::drawCapsCentered(renderer, toybox::kTileFontId, kMargin, y, 28, perms, true);
 
   // Action buttons at bottom
@@ -447,18 +577,39 @@ void AppStoreActivity::render(RenderLock&&) {
   toybox::Frame frame(target, target.deviceContext(), noInput, interactions_);
   toybox::Screen screen(frame);
   fui::HeaderProps header;
-  header.title = "XSLATE STORE";
+  header.title = (view_ == View::Search) ? "SEARCH STORE" : "XSLATE STORE";
   header.borderEdges = fui::EdgesNone;
   toybox::headerBand(screen, header);
 
   const int sw = renderer.getScreenWidth();
   const int sh = renderer.getScreenHeight();
+
+  // Header page counter matching ShelfScreen ("1/5") when list spans multiple pages
+  if (view_ == View::List) {
+    const auto items = filteredIndices();
+    const int itemCount = static_cast<int>(items.size());
+    const int perPage = listRowsPerPage(sh, itemCount);
+    const int pageCount = itemCount > 0 ? (itemCount + perPage - 1) / perPage : 1;
+    if (pageCount > 1) {
+      const int page = std::min(pageCount - 1, selectedRow_ / perPage);
+      char counter[16];
+      std::snprintf(counter, sizeof(counter), "%d/%d", page + 1, pageCount);
+      const int cw = renderer.getTextWidth(toybox::kUiFontId, counter);
+      const fui::Rect band = toybox::headerBandRect(screen);
+      toybox::drawCapsCentered(renderer, toybox::kUiFontId, sw - kMargin - cw, band.y, band.height, counter, false);
+    }
+  }
+
+  kbReady_ = false;
   switch (view_) {
     case View::List:
       renderList(sw, sh);
       break;
     case View::Detail:
       renderDetail(sw, sh);
+      break;
+    case View::Search:
+      renderSearch(sw, sh);
       break;
     case View::Busy:
       renderStatus(sw, sh, "PLEASE WAIT", busyText_.c_str(), false);
@@ -473,12 +624,87 @@ void AppStoreActivity::render(RenderLock&&) {
   renderer.displayBuffer(deep ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
 }
 
+void AppStoreActivity::handleSearchKey(const int keyValue) {
+  const fui::KeyboardLayout& layout =
+      fui::builtinKeyboardLayout(fui::KeyboardLayoutId::QwertyEn, false, searchSymbols_, true, false);
+  switch (keyValue) {
+    case fui::QWERTY_KEY_SHIFT:
+    case fui::QWERTY_KEY_LANG:
+      return;
+    case fui::QWERTY_KEY_MODE:
+      searchSymbols_ = !searchSymbols_;
+      requestUpdate();
+      return;
+    case fui::QWERTY_KEY_ENTER:
+      selectedRow_ = 0;
+      view_ = View::List;
+      deepClean_ = true;
+      requestUpdate();
+      return;
+    case fui::QWERTY_KEY_BACKSPACE:
+      if (!searchQuery_.empty()) {
+        searchQuery_.pop_back();
+        selectedRow_ = 0;
+        requestUpdate();
+      }
+      return;
+    default: {
+      const char* out = fui::keyboardOutputFor(layout, static_cast<int16_t>(keyValue));
+      if (!out) return;
+      for (const char* p = out; *p != '\0' && searchQuery_.size() < kMaxSearchLen; ++p) {
+        const unsigned char uc = static_cast<unsigned char>(*p);
+        if (uc >= 32 && uc <= 126) {
+          searchQuery_.push_back(static_cast<char>(std::toupper(uc)));
+        }
+      }
+      selectedRow_ = 0;
+      requestUpdate();
+      return;
+    }
+  }
+}
+
 bool AppStoreActivity::handleTouch(const int x, const int y) {
   const int sw = renderer.getScreenWidth();
   const int sh = renderer.getScreenHeight();
   const int full = sw - 2 * kMargin;
   const int fy = sh - kMargin - kFooterH;
   const int half = (full - kGap) / 2;
+
+  if (view_ == View::Search) {
+    if (kbReady_) {
+      fui::InputSnapshot in{};
+      in.touchReleased = true;
+      in.touchX = static_cast<int16_t>(x);
+      in.touchY = static_cast<int16_t>(y);
+      const fui::ActionEvent ev = kbInteractions_.routePublished(in);
+      if (ev.action == kActionSearchKey) {
+        handleSearchKey(static_cast<int>(ev.value));
+        return true;
+      }
+    }
+    const fui::KeyboardLayout& layout =
+        fui::builtinKeyboardLayout(fui::KeyboardLayoutId::QwertyEn, false, searchSymbols_, true, false);
+    const fui::Rect kbRect = toybox::searchKeyboardRect(renderer, layout);
+    const int fieldY = toybox::kBodyTop + 12;
+    const int fieldH = 68;
+    const int btnH = 52;
+    const int btnY = std::min(static_cast<int>(kbRect.y) - btnH - 16, fieldY + fieldH + 62);
+    if (Rect{kMargin, btnY, half, btnH}.contains(x, y)) {
+      searchQuery_.clear();
+      selectedRow_ = 0;
+      requestUpdate();
+      return true;
+    }
+    if (Rect{kMargin + half + kGap, btnY, half, btnH}.contains(x, y)) {
+      selectedRow_ = 0;
+      view_ = View::List;
+      deepClean_ = true;
+      requestUpdate();
+      return true;
+    }
+    return false;
+  }
 
   if (view_ == View::Message) {
     if (Rect{kMargin, fy, full, kFooterH}.contains(x, y)) {
@@ -512,6 +738,24 @@ bool AppStoreActivity::handleTouch(const int x, const int y) {
       requestUpdate();
       return true;
     }
+
+    // Search bar tap / clear tap
+    const int searchY = tabY + kTabH + kGap;
+    const int clearW = 54;
+    if (!searchQuery_.empty() && Rect{kMargin + full - clearW, searchY, clearW, kSearchH}.contains(x, y)) {
+      searchQuery_.clear();
+      selectedRow_ = 0;
+      requestUpdate();
+      return true;
+    }
+    if (Rect{kMargin, searchY, full, kSearchH}.contains(x, y)) {
+      searchSymbols_ = false;
+      view_ = View::Search;
+      deepClean_ = true;
+      requestUpdate();
+      return true;
+    }
+
     if (Rect{kMargin, fy, half, kFooterH}.contains(x, y)) {
       view_ = View::Busy;
       busyText_ = "REFRESHING CATALOG...";
@@ -523,13 +767,33 @@ bool AppStoreActivity::handleTouch(const int x, const int y) {
       leaveRequested_ = true;
       return true;
     }
-    const int listTop = toybox::kBodyTop + kTabH + kGap + 4;
-    const int listBottom = fy - kGap;
-    const int perPage = std::max(1, (listBottom - listTop) / (kRowH + 8));
+
     const auto items = filteredIndices();
-    const int page = selectedRow_ / perPage;
+    const int itemCount = static_cast<int>(items.size());
+    const int perPage = listRowsPerPage(sh, itemCount);
+    const int pageCount = itemCount > 0 ? (itemCount + perPage - 1) / perPage : 1;
+    const int pageBarY = fy - kGap - kPageBarH;
+
+    // Shelf-style numbered page bar taps
+    if (pageCount > 1 && y >= pageBarY && y < pageBarY + kPageBarH) {
+      constexpr int kPitch = 44;
+      const int pitch = (kPitch * pageCount <= full) ? kPitch : std::max(28, full / pageCount);
+      const int clusterX = kMargin + (full - pitch * pageCount) / 2;
+      if (x >= clusterX && x < clusterX + pitch * pageCount) {
+        const int targetPage = (x - clusterX) / pitch;
+        if (targetPage >= 0 && targetPage < pageCount) {
+          selectedRow_ = targetPage * perPage;
+          requestUpdate();
+          return true;
+        }
+      }
+      return false;
+    }
+
+    const int listTop = searchY + kSearchH + kGap;
+    const int page = itemCount > 0 ? std::min(pageCount - 1, selectedRow_ / perPage) : 0;
     const int start = page * perPage;
-    const int end = std::min(static_cast<int>(items.size()), start + perPage);
+    const int end = std::min(itemCount, start + perPage);
     for (int r = start; r < end; ++r) {
       const int ry = listTop + (r - start) * (kRowH + 8);
       if (Rect{kMargin, ry, full, kRowH}.contains(x, y)) {
@@ -617,13 +881,16 @@ void AppStoreActivity::loop() {
   const bool left = mappedInput.wasReleased(MappedInputManager::Button::Left);
   const bool right = mappedInput.wasReleased(MappedInputManager::Button::Right);
   const bool confirm = mappedInput.wasReleased(MappedInputManager::Button::Confirm);
+  const MappedInputManager::SwipeDir swipe = mappedInput.wasSwipe();
   int tx = 0;
   int ty = 0;
   const bool tapped = mappedInput.wasScreenTapped(tx, ty);
-  if (!back && !up && !down && !left && !right && !confirm && !tapped) return;
+  if (!back && !up && !down && !left && !right && !confirm && !tapped && swipe == MappedInputManager::SwipeDir::None) {
+    return;
+  }
 
   if (back) {
-    if (view_ == View::Detail || view_ == View::Message) {
+    if (view_ == View::Detail || view_ == View::Message || view_ == View::Search) {
       view_ = View::List;
       clampSelection();
       deepClean_ = true;
@@ -646,6 +913,15 @@ void AppStoreActivity::loop() {
         }
         return;
       }
+    }
+
+    if (view_ == View::List && swipe == MappedInputManager::SwipeDir::Up) {
+      stepPage(1);
+      return;
+    }
+    if (view_ == View::List && swipe == MappedInputManager::SwipeDir::Down) {
+      stepPage(-1);
+      return;
     }
 
     if (view_ == View::Message && confirm) {

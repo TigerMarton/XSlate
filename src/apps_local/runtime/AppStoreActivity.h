@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "../../activities/Activity.h"
+#include "../ui/ToyboxKeyboard.h"
 #include "../ui/ToyboxScreen.h"
 #include "XAppManifest.h"
 
@@ -28,7 +29,7 @@ class AppStoreActivity final : public Activity {
   void render(RenderLock&& lock) override;
 
  private:
-  enum class View : uint8_t { List, Detail, Busy, Message };
+  enum class View : uint8_t { List, Detail, Search, Busy, Message };
 
   struct CatalogEntry {
     std::string id;
@@ -65,14 +66,18 @@ class AppStoreActivity final : public Activity {
   void uninstallSelected();
 
   std::vector<int> filteredIndices() const;
+  int listRowsPerPage(int sh, int itemCount) const;
+  void stepPage(int delta);
   void clampSelection();
 
   void drawButton(const Rect& r, const char* label, bool filled, int fontId = 0) const;
   void renderTabs(int sw) const;
   void renderList(int sw, int sh) const;
+  void renderSearch(int sw, int sh);
   void renderDetail(int sw, int sh) const;
   void renderStatus(int sw, int sh, const char* heading, const char* body, bool showRetry) const;
   bool handleTouch(int x, int y);
+  void handleSearchKey(int keyValue);
 
   Tab tab_ = Tab::Games;
   View view_ = View::Busy;
@@ -84,6 +89,9 @@ class AppStoreActivity final : public Activity {
 
   int selectedRow_ = 0;
   int detailIdx_ = -1;
+  std::string searchQuery_;
+  bool searchSymbols_ = false;
+  bool kbReady_ = false;
   std::string busyText_ = "CONNECTING...";
   std::string msgTitle_;
   std::string msgBody_;
@@ -92,4 +100,5 @@ class AppStoreActivity final : public Activity {
   std::vector<xapp::Manifest> installedGames_;
   std::vector<xapp::Manifest> installedApps_;
   toybox::Interactions interactions_;
+  toybox::SearchKeyboardTable kbInteractions_;
 };
