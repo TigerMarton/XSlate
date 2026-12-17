@@ -30,6 +30,7 @@ enum class SettingAction {
   ClearCache,
   RefreshLibrary,
   CheckForUpdates,
+  AppStoreUpdates,
   SdFirmwareUpdate,
   Language,
   DownloadFonts,
@@ -50,6 +51,7 @@ enum class SettingAction {
 
 struct SettingInfo {
   StrId nameId;
+  const char* customLabel = nullptr;
   SettingType type;
   uint8_t CrossPointSettings::* valuePtr = nullptr;
   std::vector<StrId> enumValues;

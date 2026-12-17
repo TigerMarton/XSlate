@@ -17,11 +17,13 @@ class AppStoreActivity final : public Activity {
  public:
   enum class Tab : uint8_t { Games = 0, Apps = 1, Installed = 2 };
 
-  AppStoreActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, Tab initialTab = Tab::Games);
+  AppStoreActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, Tab initialTab = Tab::Games,
+                   bool launchedAsModal = false);
   ~AppStoreActivity() override = default;
 
   static std::unique_ptr<Activity> createGamesStore(GfxRenderer& renderer, MappedInputManager& mappedInput);
   static std::unique_ptr<Activity> createAppsStore(GfxRenderer& renderer, MappedInputManager& mappedInput);
+  static std::unique_ptr<Activity> createUpdatesModal(GfxRenderer& renderer, MappedInputManager& mappedInput);
 
   void onEnter() override;
   void onExit() override;
@@ -69,6 +71,8 @@ class AppStoreActivity final : public Activity {
   void uninstallSelected();
 
   std::vector<int> filteredIndices() const;
+  std::vector<int> updatableIndices() const;
+  void exitStore();
   bool isMultiSelected(int catalogIdx) const;
   void toggleMultiSelect(int catalogIdx);
   int listRowsPerPage(int sh, int itemCount) const;
@@ -88,6 +92,8 @@ class AppStoreActivity final : public Activity {
   Tab tab_ = Tab::Games;
   View view_ = View::Busy;
   bool pendingFetch_ = false;
+  bool reportUpdatesAfterFetch_ = false;
+  bool launchedAsModal_ = false;
   bool pendingInstall_ = false;
   bool pendingBatchStep_ = false;
   bool batchCancel_ = false;

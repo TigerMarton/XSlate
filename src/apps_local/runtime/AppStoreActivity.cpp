@@ -58,15 +58,31 @@ bool containsCaseInsensitive(const std::string& haystack, const std::string& nee
 
 }  // namespace
 
-AppStoreActivity::AppStoreActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, const Tab initialTab)
-    : Activity("AppStore", renderer, mappedInput), tab_(initialTab) {}
+AppStoreActivity::AppStoreActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, const Tab initialTab,
+                                   const bool launchedAsModal)
+    : Activity("AppStore", renderer, mappedInput), tab_(initialTab), launchedAsModal_(launchedAsModal) {
+  if (launchedAsModal_) reportUpdatesAfterFetch_ = true;
+}
 
 std::unique_ptr<Activity> AppStoreActivity::createGamesStore(GfxRenderer& renderer, MappedInputManager& mappedInput) {
-  return makeUniqueNoThrow<AppStoreActivity>(renderer, mappedInput, Tab::Games);
+  return makeUniqueNoThrow<AppStoreActivity>(renderer, mappedInput, Tab::Games, false);
 }
 
 std::unique_ptr<Activity> AppStoreActivity::createAppsStore(GfxRenderer& renderer, MappedInputManager& mappedInput) {
-  return makeUniqueNoThrow<AppStoreActivity>(renderer, mappedInput, Tab::Apps);
+  return makeUniqueNoThrow<AppStoreActivity>(renderer, mappedInput, Tab::Apps, false);
+}
+
+std::unique_ptr<Activity> AppStoreActivity::createUpdatesModal(GfxRenderer& renderer, MappedInputManager& mappedInput) {
+  return makeUniqueNoThrow<AppStoreActivity>(renderer, mappedInput, Tab::Installed, true);
+}
+
+void AppStoreActivity::exitStore() {
+  if (launchedAsModal_) {
+    setResult(ActivityResult{});
+    finish();
+  } else {
+    shelf::leave(renderer, mappedInput);
+  }
 }
 
 std::string AppStoreActivity::catalogUrl() const {
@@ -206,10 +222,31 @@ void AppStoreActivity::fetchCatalog() {
   LOG_INF(kLogTag, "Fetching catalog: %s", url.c_str());
   const auto err = HttpDownloader::downloadToFile(url, kCatalogTmpPath);
   if (err == HttpDownloader::OK && parseCatalogFile(kCatalogTmpPath)) {
-    view_ = View::List;
+    const bool report = reportUpdatesAfterFetch_;
+    reportUpdatesAfterFetch_ = false;
     selectedRow_ = 0;
     clampSelection();
+    if (report) {
+      const auto updates = updatableIndices();
+      if (updates.empty()) {
+        view_ = View::Message;
+        msgTitle_ = "ALL UP TO DATE";
+        msgBody_ = "ALL INSTALLED APPS AND GAMES ARE CURRENT.";
+      } else {
+        tab_ = Tab::Installed;
+        selectedRow_ = 0;
+        view_ = View::Message;
+        msgTitle_ = "UPDATES AVAILABLE";
+        char body[80];
+        std::snprintf(body, sizeof(body), "%u UPDATE%s READY. OPEN MENU -> UPDATE ALL.",
+                      static_cast<unsigned>(updates.size()), updates.size() == 1 ? "" : "S");
+        msgBody_ = body;
+      }
+    } else {
+      view_ = View::List;
+    }
   } else {
+    reportUpdatesAfterFetch_ = false;
     LOG_ERR(kLogTag, "Catalog fetch failed (err=%d, http=%d)", static_cast<int>(err), HttpDownloader::lastStatus());
     view_ = View::Message;
     msgTitle_ = "STORE UNAVAILABLE";
@@ -378,6 +415,28 @@ std::vector<int> AppStoreActivity::filteredIndices() const {
     }
     out.push_back(static_cast<int>(i));
   }
+  // In the Installed tab, sort packages with available updates to the very top.
+  if (tab_ == Tab::Installed && out.size() > 1) {
+    std::stable_sort(out.begin(), out.end(), [this](const int a, const int b) {
+      const auto* ia = findInstalled(catalog_[a].id, catalog_[a].category);
+      const auto* ib = findInstalled(catalog_[b].id, catalog_[b].category);
+      const bool ua = ia && ia->version != catalog_[a].version;
+      const bool ub = ib && ib->version != catalog_[b].version;
+      return ua && !ub;
+    });
+  }
+  return out;
+}
+
+std::vector<int> AppStoreActivity::updatableIndices() const {
+  std::vector<int> out;
+  for (size_t i = 0; i < catalog_.size(); ++i) {
+    const auto& pkg = catalog_[i];
+    const auto* inst = findInstalled(pkg.id, pkg.category);
+    if (inst && inst->version != pkg.version) {
+      out.push_back(static_cast<int>(i));
+    }
+  }
   return out;
 }
 
@@ -445,7 +504,14 @@ void AppStoreActivity::renderTabs(const int sw) const {
   const int w = (full - 2 * kGap) / 3;
   drawButton({kMargin, tabY, w, kTabH}, "GAMES", tab_ == Tab::Games, toybox::kTileFontId);
   drawButton({kMargin + w + kGap, tabY, w, kTabH}, "APPS", tab_ == Tab::Apps, toybox::kTileFontId);
-  drawButton({kMargin + 2 * (w + kGap), tabY, w, kTabH}, "INSTALLED", tab_ == Tab::Installed, toybox::kTileFontId);
+  const auto updates = updatableIndices();
+  char instTab[24];
+  if (!updates.empty()) {
+    std::snprintf(instTab, sizeof(instTab), "INSTALLED (%u)", static_cast<unsigned>(updates.size()));
+  } else {
+    std::snprintf(instTab, sizeof(instTab), "INSTALLED");
+  }
+  drawButton({kMargin + 2 * (w + kGap), tabY, w, kTabH}, instTab, tab_ == Tab::Installed, toybox::kTileFontId);
 }
 
 void AppStoreActivity::renderList(const int sw, const int sh) const {
@@ -572,6 +638,14 @@ void AppStoreActivity::renderMenu(const int sw, const int sh) const {
   const int full = sw - 2 * kMargin;
   const int fy = sh - kMargin - kFooterH;
 
+  const auto updates = updatableIndices();
+  char updLbl[48];
+  if (!updates.empty()) {
+    std::snprintf(updLbl, sizeof(updLbl), "UPDATE ALL (%u)", static_cast<unsigned>(updates.size()));
+  } else {
+    std::snprintf(updLbl, sizeof(updLbl), "CHECK FOR UPDATES");
+  }
+
   int stockPending = 0;
   for (const auto& pkg : catalog_) {
     if (pkg.category == xapp::Category::Game && pkg.id != "xapp-demo") {
@@ -592,12 +666,14 @@ void AppStoreActivity::renderMenu(const int sw, const int sh) const {
   char tabLbl[48];
   std::snprintf(tabLbl, sizeof(tabLbl), "INSTALL ALL IN TAB (%d)", tabPending);
 
-  const int rowH = 74;
-  const int gap = 14;
-  int y = toybox::kBodyTop + 16;
+  const int rowH = 66;
+  const int gap = 12;
+  int y = toybox::kBodyTop + 12;
+  drawButton({kMargin, y, full, rowH}, updLbl, !updates.empty(), toybox::kUiFontId);
+  y += rowH + gap;
   drawButton({kMargin, y, full, rowH}, "MULTI-SELECT INSTALL", false, toybox::kUiFontId);
   y += rowH + gap;
-  drawButton({kMargin, y, full, rowH}, stockLbl, stockPending > 0, toybox::kUiFontId);
+  drawButton({kMargin, y, full, rowH}, stockLbl, updates.empty() && stockPending > 0, toybox::kUiFontId);
   y += rowH + gap;
   drawButton({kMargin, y, full, rowH}, tabLbl, false, toybox::kUiFontId);
   y += rowH + gap;
@@ -865,9 +941,24 @@ bool AppStoreActivity::handleTouch(const int x, const int y) {
       requestUpdate();
       return true;
     }
-    const int rowH = 74;
-    const int gap = 14;
-    int ry = toybox::kBodyTop + 16;
+    const int rowH = 66;
+    const int gap = 12;
+    int ry = toybox::kBodyTop + 12;
+    if (Rect{kMargin, ry, full, rowH}.contains(x, y)) {
+      // Update All (N) or Check for Updates
+      const auto updates = updatableIndices();
+      if (!updates.empty()) {
+        startBatchInstall(updates);
+      } else {
+        view_ = View::Busy;
+        busyText_ = "CHECKING FOR UPDATES...";
+        reportUpdatesAfterFetch_ = true;
+        pendingFetch_ = true;
+        requestUpdate();
+      }
+      return true;
+    }
+    ry += rowH + gap;
     if (Rect{kMargin, ry, full, rowH}.contains(x, y)) {
       // Multi-select install
       multiSelect_ = true;
@@ -1136,7 +1227,7 @@ void AppStoreActivity::loop() {
       deepClean_ = true;
       requestUpdate();
     } else {
-      shelf::leave(renderer, mappedInput);
+      exitStore();
     }
     return;
   }
@@ -1149,7 +1240,7 @@ void AppStoreActivity::loop() {
         if (leaveRequested_) {
           leaveRequested_ = false;
           lock.unlock();
-          shelf::leave(renderer, mappedInput);
+          exitStore();
         }
         return;
       }

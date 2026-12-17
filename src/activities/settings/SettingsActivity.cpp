@@ -29,6 +29,7 @@
 #include "MappedInputManager.h"
 #include "OpdsServerListActivity.h"
 #include "OtaUpdateActivity.h"
+#include "apps_local/runtime/AppStoreActivity.h"
 #include "SdCardFontSystem.h"
 #include "SdFirmwareUpdateActivity.h"
 #include "SettingsList.h"
@@ -224,6 +225,11 @@ void SettingsActivity::rebuildSettings() {
     addAction(SettingsSection::General, StrId::STR_CHECK_UPDATES, SettingAction::CheckForUpdates);
     addAction(SettingsSection::General, StrId::STR_SD_FIRMWARE_UPDATE, SettingAction::SdFirmwareUpdate);
   }
+  if (section == SettingsSection::General) {
+    SettingInfo storeUpd = SettingInfo::Action(StrId::STR_CHECK_UPDATES, SettingAction::AppStoreUpdates);
+    storeUpd.customLabel = "App Store Updates";
+    settings.push_back(std::move(storeUpd));
+  }
   addAction(SettingsSection::General, StrId::STR_ABOUT, SettingAction::About);
   // The fork's own rows go last, under every upstream row, so a reader looking
   // for a CrossPoint setting never scrolls past one of ours to reach it.
@@ -260,7 +266,7 @@ void SettingsActivity::rebuildRowItems() {
   rowItems_.reserve(settings.size());
   for (size_t i = 0; i < settings.size(); i++) {
     fui::ListItem item;
-    item.label = I18N.get(settings[i].nameId);
+    item.label = settings[i].customLabel ? settings[i].customLabel : I18N.get(settings[i].nameId);
     item.actionValue = static_cast<int16_t>(i);
     rowItems_.push_back(item);
   }
@@ -529,6 +535,9 @@ void SettingsActivity::toggleSelectedSetting() {
       }
       case SettingAction::CheckForUpdates:
         startActivityForResult(std::make_unique<OtaUpdateActivity>(renderer, mappedInput), resultHandler);
+        break;
+      case SettingAction::AppStoreUpdates:
+        startActivityForResult(AppStoreActivity::createUpdatesModal(renderer, mappedInput), resultHandler);
         break;
       case SettingAction::SdFirmwareUpdate:
         startActivityForResult(std::make_unique<SdFirmwareUpdateActivity>(renderer, mappedInput), resultHandler);
