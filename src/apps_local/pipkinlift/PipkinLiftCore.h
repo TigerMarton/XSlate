@@ -5,10 +5,10 @@
 #include <cstdio>
 #include <cstring>
 
-// Going Up! (The Pipkins) — freestanding core engine.
+// Pipkin Lift — freestanding core engine.
 // No Arduino or renderer headers, so the whole game loop, scoring, combo math,
 // species sprites, and high-score serialization are host-testable.
-namespace goingup {
+namespace pipkinlift {
 
 constexpr int kMaxFloors = 7;
 constexpr int kMaxCapacity = 4;
@@ -291,7 +291,7 @@ struct HighScores {
   size_t encode(char* out, const size_t cap) const {
     if (!out || cap == 0) return 0;
     size_t pos = 0;
-    const int hdr = std::snprintf(out, cap, "GOINGUP1\n");
+    const int hdr = std::snprintf(out, cap, "PIPKINLIFT1\n");
     if (hdr < 0 || static_cast<size_t>(hdr) >= cap) return 0;
     pos = static_cast<size_t>(hdr);
     for (int i = 0; i < kHighScoreCount; ++i) {
@@ -304,9 +304,9 @@ struct HighScores {
   }
 
   bool decode(const char* text) {
-    if (!text || std::strncmp(text, "GOINGUP1\n", 9) != 0) return false;
+    if (!text || std::strncmp(text, "PIPKINLIFT1\n", 12) != 0) return false;
     HighScores parsed;
-    const char* p = text + 9;
+    const char* p = text + 12;
     int count = 0;
     while (*p && count < kHighScoreCount) {
       char tag[8] = {};
@@ -605,4 +605,4 @@ struct Engine {
   }
 };
 
-}  // namespace goingup
+}  // namespace pipkinlift

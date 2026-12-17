@@ -1,4 +1,4 @@
-#include "GoingUpActivity.h"
+#include "PipkinLiftActivity.h"
 
 #include <Arduino.h>
 #include <GfxRenderer.h>
@@ -22,8 +22,8 @@ constexpr int kMargin = toybox::kMargin;
 constexpr int kGap = toybox::kGutter;
 constexpr uint32_t kTickIntervalMs = 1000;
 constexpr uint32_t kDeepCleanEvery = 25;
-constexpr char kScorePath[] = "/.crosspoint/goingup.cfg";
-constexpr char kLogTag[] = "GOINGUP";
+constexpr char kScorePath[] = "/.crosspoint/pipkinlift.cfg";
+constexpr char kLogTag[] = "PIPKINLIFT";
 
 // 4-shade LCD palette -> crisp 1bpp ordered Bayer 2x2 pattern:
 //   '0' = white, '1' = 25% stipple, '2' = 50% checkerboard, '3' = solid black
@@ -53,11 +53,11 @@ void drawLeftArrow(const GfxRenderer& renderer, const int tipX, const int cy, co
 
 }  // namespace
 
-std::unique_ptr<Activity> GoingUpActivity::create(GfxRenderer& renderer, MappedInputManager& mappedInput) {
-  return makeUniqueNoThrow<GoingUpActivity>(renderer, mappedInput);
+std::unique_ptr<Activity> PipkinLiftActivity::create(GfxRenderer& renderer, MappedInputManager& mappedInput) {
+  return makeUniqueNoThrow<PipkinLiftActivity>(renderer, mappedInput);
 }
 
-void GoingUpActivity::onEnter() {
+void PipkinLiftActivity::onEnter() {
   Activity::onEnter();
   RenderLock lock;
   toybox::ensureFonts(renderer);
@@ -69,9 +69,9 @@ void GoingUpActivity::onEnter() {
   requestUpdate();
 }
 
-void GoingUpActivity::onExit() { Activity::onExit(); }
+void PipkinLiftActivity::onExit() { Activity::onExit(); }
 
-void GoingUpActivity::loadScores() {
+void PipkinLiftActivity::loadScores() {
   HalFile f;
   if (!Storage.openFileForRead(kLogTag, kScorePath, f)) return;
   char buf[256] = {};
@@ -81,7 +81,7 @@ void GoingUpActivity::loadScores() {
   scores_.decode(buf);
 }
 
-void GoingUpActivity::saveScores() {
+void PipkinLiftActivity::saveScores() {
   char buf[256] = {};
   const size_t len = scores_.encode(buf, sizeof(buf));
   if (len == 0) return;
@@ -91,12 +91,12 @@ void GoingUpActivity::saveScores() {
   f.close();
 }
 
-void GoingUpActivity::recordScoreIfHigh() {
+void PipkinLiftActivity::recordScoreIfHigh() {
   newRecord_ = scores_.insert("YOU", engine_.score, engine_.level);
   if (newRecord_) saveScores();
 }
 
-void GoingUpActivity::startNewGame() {
+void PipkinLiftActivity::startNewGame() {
   engine_.startNewGame(toybox::seed());
   newRecord_ = false;
   page_ = Page::Playing;
@@ -105,7 +105,7 @@ void GoingUpActivity::startNewGame() {
   requestUpdate();
 }
 
-GoingUpActivity::PlayLayout GoingUpActivity::computePlayLayout() const {
+PipkinLiftActivity::PlayLayout PipkinLiftActivity::computePlayLayout() const {
   const int sw = renderer.getScreenWidth();
   const int sh = renderer.getScreenHeight();
   PlayLayout L;
@@ -143,13 +143,13 @@ GoingUpActivity::PlayLayout GoingUpActivity::computePlayLayout() const {
   return L;
 }
 
-void GoingUpActivity::drawPipkin(const int speciesIdx, const int x, const int y, const int frameIdx, const int scale,
+void PipkinLiftActivity::drawPipkin(const int speciesIdx, const int x, const int y, const int frameIdx, const int scale,
                                  const bool grumpy) const {
-  const auto& sp = goingup::kSpecies[std::clamp(speciesIdx, 0, goingup::kSpeciesCount - 1)];
+  const auto& sp = pipkinlift::kSpecies[std::clamp(speciesIdx, 0, pipkinlift::kSpeciesCount - 1)];
   const int f = frameIdx & 1;
-  for (int r = 0; r < goingup::kSpriteSize; ++r) {
+  for (int r = 0; r < pipkinlift::kSpriteSize; ++r) {
     const char* row = sp.frames[f][r];
-    for (int c = 0; c < goingup::kSpriteSize; ++c) {
+    for (int c = 0; c < pipkinlift::kSpriteSize; ++c) {
       const char ch = row[c];
       if (ch == '.') continue;
       if (ch == '3') {
@@ -169,14 +169,14 @@ void GoingUpActivity::drawPipkin(const int speciesIdx, const int x, const int y,
   }
   if (grumpy) {
     // Exclamation puff above right shoulder
-    const int gx = x + goingup::kSpriteSize * scale - scale;
+    const int gx = x + pipkinlift::kSpriteSize * scale - scale;
     const int gy = y - scale - 2;
     renderer.fillRect(gx, gy, scale, scale * 2, true);
     renderer.fillRect(gx, gy + scale * 2 + 2, scale, scale, true);
   }
 }
 
-void GoingUpActivity::drawHeart(const int x, const int y, const int scale, const bool filled) const {
+void PipkinLiftActivity::drawHeart(const int x, const int y, const int scale, const bool filled) const {
   static constexpr uint8_t kHeart[5] = {0b01010, 0b11111, 0b11111, 0b01110, 0b00100};
   for (int r = 0; r < 5; ++r) {
     for (int c = 0; c < 5; ++c) {
@@ -196,7 +196,7 @@ void GoingUpActivity::drawHeart(const int x, const int y, const int scale, const
   }
 }
 
-void GoingUpActivity::drawButton(const Rect& r, const char* label, const bool filled, int fontId) const {
+void PipkinLiftActivity::drawButton(const Rect& r, const char* label, const bool filled, int fontId) const {
   if (fontId == 0) fontId = toybox::kUiFontId;
   if (filled) {
     renderer.fillRect(r.x, r.y, r.w, r.h, true);
@@ -208,7 +208,7 @@ void GoingUpActivity::drawButton(const Rect& r, const char* label, const bool fi
   toybox::drawCapsCentered(renderer, fontId, r.x + (r.w - tw) / 2, r.y, r.h, label, !filled);
 }
 
-void GoingUpActivity::renderTitle(const int sw, const int sh) const {
+void PipkinLiftActivity::renderTitle(const int sw, const int sh) const {
   const int full = sw - 2 * kMargin;
   const int top = toybox::kBodyTop;
 
@@ -226,12 +226,12 @@ void GoingUpActivity::renderTitle(const int sw, const int sh) const {
   renderer.fillRect(sw / 2 - 2, boxY - 12, 4, 12, true);
   renderer.drawRect(boxX, boxY, boxW, boxH, 4, true);
   renderer.fillRect(boxX + 4, boxY + 4, boxW - 8, 22, true);
-  const char* cabHdr = "GOING UP!  1  3  5";
+  const char* cabHdr = "PIPKIN LIFT  1  3  5";
   const int cabHdrW = renderer.getTextWidth(toybox::kTileFontId, cabHdr);
   toybox::drawCapsCentered(renderer, toybox::kTileFontId, boxX + (boxW - cabHdrW) / 2, boxY + 4, 22, cabHdr, false);
 
   const int spScale = 6;  // 54x54 px each
-  const int spW = goingup::kSpriteSize * spScale;
+  const int spW = pipkinlift::kSpriteSize * spScale;
   const int spGap = 20;
   const int groupW = spW * 3 + spGap * 2;
   const int sx = (sw - groupW) / 2;
@@ -259,14 +259,14 @@ void GoingUpActivity::renderTitle(const int sw, const int sh) const {
   }
 }
 
-void GoingUpActivity::renderPlaying(const int sw, const int) const {
+void PipkinLiftActivity::renderPlaying(const int sw, const int) const {
   const PlayLayout L = computePlayLayout();
   const int nFloors = engine_.numFloors;
 
   // --- HUD Strip ---
   renderer.fillRect(kMargin, L.hudY, sw - 2 * kMargin, L.hudH, true);
   char hudLeft[48];
-  const int mult = goingup::comboMultiplier(engine_.combo);
+  const int mult = pipkinlift::comboMultiplier(engine_.combo);
   if (mult > 1) {
     std::snprintf(hudLeft, sizeof(hudLeft), "%05d  LV%d  %d/%d  X%d", engine_.score, engine_.level, engine_.delivered,
                   engine_.targetDeliveries, mult);
@@ -277,11 +277,11 @@ void GoingUpActivity::renderPlaying(const int sw, const int) const {
   toybox::drawCapsCentered(renderer, toybox::kTileFontId, kMargin + 10, L.hudY, L.hudH, hudLeft, false);
 
   // 3 hearts on right side of HUD (white filled = remaining lives)
-  const int livesLeft = std::max(0, goingup::kMaxStrikes - engine_.strikes);
+  const int livesLeft = std::max(0, pipkinlift::kMaxStrikes - engine_.strikes);
   const int heartScale = 3;  // 15x15
   const int heartY = L.hudY + (L.hudH - 5 * heartScale) / 2;
-  for (int i = 0; i < goingup::kMaxStrikes; ++i) {
-    const int hx = sw - kMargin - 12 - (goingup::kMaxStrikes - i) * 20;
+  for (int i = 0; i < pipkinlift::kMaxStrikes; ++i) {
+    const int hx = sw - kMargin - 12 - (pipkinlift::kMaxStrikes - i) * 20;
     // Invert colors inside the black HUD bar
     static constexpr uint8_t kHeart[5] = {0b01010, 0b11111, 0b11111, 0b01110, 0b00100};
     for (int r = 0; r < 5; ++r) {
@@ -370,8 +370,8 @@ void GoingUpActivity::renderPlaying(const int sw, const int) const {
   toybox::drawCapsCentered(renderer, toybox::kTileFontId, carX + (carW - rtw) / 2, cabY + 4, roofH, roofLabel, false);
 
   // Riders inside car (up to 4 Pipkins at scale 4 = 36x36 each)
-  const int cabScale = std::min(4, std::max(3, (carH - roofH - 12) / goingup::kSpriteSize));
-  const int cabSpW = goingup::kSpriteSize * cabScale;
+  const int cabScale = std::min(4, std::max(3, (carH - roofH - 12) / pipkinlift::kSpriteSize));
+  const int cabSpW = pipkinlift::kSpriteSize * cabScale;
   const int cabSpY = cabY + carH - cabSpW - 5;
   for (int i = 0; i < engine_.cabCount; ++i) {
     const int px = carX + 4 + i * (cabSpW + 1);
@@ -413,8 +413,8 @@ void GoingUpActivity::renderPlaying(const int sw, const int) const {
 
   // --- Zone 3: Floor Lobbies ---
   const int spScale = (L.lobbyW >= 210 && L.floorH >= 74) ? 4 : 3;  // 36px on EEGO A4, 27px on X4 Pro
-  const int spSize = goingup::kSpriteSize * spScale;
-  const int slotW = L.lobbyW / goingup::kMaxWaitingPerFloor;
+  const int spSize = pipkinlift::kSpriteSize * spScale;
+  const int slotW = L.lobbyW / pipkinlift::kMaxWaitingPerFloor;
 
   for (int f = 0; f < nFloors; ++f) {
     const int fy = L.floorY(f, nFloors);
@@ -497,13 +497,13 @@ void GoingUpActivity::renderPlaying(const int sw, const int) const {
   drawButton(L.btnPause, "PAUSE", false, toybox::kTileFontId);
 }
 
-void GoingUpActivity::renderCast(const int sw, const int sh) const {
-  const auto& sp = goingup::kSpecies[std::clamp(castIdx_, 0, goingup::kSpeciesCount - 1)];
+void PipkinLiftActivity::renderCast(const int sw, const int sh) const {
+  const auto& sp = pipkinlift::kSpecies[std::clamp(castIdx_, 0, pipkinlift::kSpeciesCount - 1)];
   const int top = toybox::kBodyTop;
   const int full = sw - 2 * kMargin;
 
   char counter[16];
-  std::snprintf(counter, sizeof(counter), "PIPKIN %d OF %d", castIdx_ + 1, goingup::kSpeciesCount);
+  std::snprintf(counter, sizeof(counter), "PIPKIN %d OF %d", castIdx_ + 1, pipkinlift::kSpeciesCount);
   const int cw = renderer.getTextWidth(toybox::kTileFontId, counter);
   toybox::drawCapsCentered(renderer, toybox::kTileFontId, (sw - cw) / 2, top, toybox::kTileCut.lineHeight, counter,
                            true);
@@ -551,7 +551,7 @@ void GoingUpActivity::renderCast(const int sw, const int sh) const {
   drawButton({kMargin + 2 * (third + kGap), barY, third, barH}, "NEXT", false);
 }
 
-void GoingUpActivity::renderHelp(const int sw, const int sh) const {
+void PipkinLiftActivity::renderHelp(const int sw, const int sh) const {
   const int top = toybox::kBodyTop;
   const int full = sw - 2 * kMargin;
   static const char* const kLines[] = {
@@ -581,7 +581,7 @@ void GoingUpActivity::renderHelp(const int sw, const int sh) const {
   drawButton({kMargin, sh - kMargin - barH, full, barH}, "BACK", true);
 }
 
-void GoingUpActivity::renderScores(const int sw, const int sh) const {
+void PipkinLiftActivity::renderScores(const int sw, const int sh) const {
   const int top = toybox::kBodyTop;
   const int full = sw - 2 * kMargin;
   const char* hdr = "TOP 5 OPERATORS";
@@ -592,7 +592,7 @@ void GoingUpActivity::renderScores(const int sw, const int sh) const {
   renderer.fillRect(kMargin, y, full, 3, true);
   y += 18;
 
-  for (int i = 0; i < goingup::kHighScoreCount; ++i) {
+  for (int i = 0; i < pipkinlift::kHighScoreCount; ++i) {
     const auto& e = scores_.entries[i];
     char row[48];
     std::snprintf(row, sizeof(row), "%d.  %-4s   %05d   LV %d", i + 1, e.tag, e.score, e.level);
@@ -605,7 +605,7 @@ void GoingUpActivity::renderScores(const int sw, const int sh) const {
   drawButton({kMargin, sh - kMargin - barH, full, barH}, "BACK", true);
 }
 
-void GoingUpActivity::renderModal(const int sw, const int sh, const char* heading, const char* line1, const char* line2,
+void PipkinLiftActivity::renderModal(const int sw, const int sh, const char* heading, const char* line1, const char* line2,
                                   const char* line3, const char* primaryLabel, const char* secondaryLabel) const {
   const int mw = sw - 4 * kMargin;
   const int mh = 340;
@@ -637,14 +637,14 @@ void GoingUpActivity::renderModal(const int sw, const int sh, const char* headin
   }
 }
 
-void GoingUpActivity::render(RenderLock&& lock) {
+void PipkinLiftActivity::render(RenderLock&& lock) {
   renderer.clearScreen();
   fui::GfxRendererTarget target = toybox::makeTarget(renderer);
   const fui::InputSnapshot noInput{};
   toybox::Frame frame(target, target.deviceContext(), noInput, interactions_);
   toybox::Screen screen(frame);
   fui::HeaderProps header;
-  header.title = "GOING UP!";
+  header.title = "PIPKIN LIFT";
   header.borderEdges = fui::EdgesNone;
   toybox::headerBand(screen, header);
 
@@ -677,7 +677,7 @@ void GoingUpActivity::render(RenderLock&& lock) {
       char l1[40], l2[40], l3[40];
       std::snprintf(l1, sizeof(l1), "SHIFT %d COMPLETE!", engine_.level);
       std::snprintf(l2, sizeof(l2), "BONUS: +%d   SCORE: %d", 300 * engine_.level, engine_.score);
-      std::snprintf(l3, sizeof(l3), "NEXT SHIFT: %d FLOORS", goingup::floorsForLevel(engine_.level + 1));
+      std::snprintf(l3, sizeof(l3), "NEXT SHIFT: %d FLOORS", pipkinlift::floorsForLevel(engine_.level + 1));
       renderModal(sw, sh, "SHIFT CLEAR!", l1, l2, l3, "NEXT SHIFT", nullptr);
       break;
     }
@@ -692,7 +692,7 @@ void GoingUpActivity::render(RenderLock&& lock) {
     }
   }
 
-  toybox::reportOverflow(interactions_, "GoingUp");
+  toybox::reportOverflow(interactions_, "PipkinLift");
 
   const bool deep = deepClean_ || (++refreshCount_ % kDeepCleanEvery == 0);
   deepClean_ = false;
@@ -700,7 +700,7 @@ void GoingUpActivity::render(RenderLock&& lock) {
   renderer.displayBuffer(deep ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
 }
 
-void GoingUpActivity::handleConfirm() {
+void PipkinLiftActivity::handleConfirm() {
   switch (page_) {
     case Page::Title:
       if (menuCursor_ == 0) {
@@ -757,7 +757,7 @@ void GoingUpActivity::handleConfirm() {
   }
 }
 
-bool GoingUpActivity::handleTouch(const int x, const int y) {
+bool PipkinLiftActivity::handleTouch(const int x, const int y) {
   const int sw = renderer.getScreenWidth();
   const int sh = renderer.getScreenHeight();
   const int full = sw - 2 * kMargin;
@@ -784,7 +784,7 @@ bool GoingUpActivity::handleTouch(const int x, const int y) {
     const int barY = sh - kMargin - barH;
     const int third = (full - 2 * kGap) / 3;
     if (Rect{kMargin, barY, third, barH}.contains(x, y)) {
-      castIdx_ = (castIdx_ + goingup::kSpeciesCount - 1) % goingup::kSpeciesCount;
+      castIdx_ = (castIdx_ + pipkinlift::kSpeciesCount - 1) % pipkinlift::kSpeciesCount;
       requestUpdate();
       return true;
     }
@@ -795,7 +795,7 @@ bool GoingUpActivity::handleTouch(const int x, const int y) {
       return true;
     }
     if (Rect{kMargin + 2 * (third + kGap), barY, third, barH}.contains(x, y)) {
-      castIdx_ = (castIdx_ + 1) % goingup::kSpeciesCount;
+      castIdx_ = (castIdx_ + 1) % pipkinlift::kSpeciesCount;
       requestUpdate();
       return true;
     }
@@ -894,7 +894,7 @@ bool GoingUpActivity::handleTouch(const int x, const int y) {
   return false;
 }
 
-void GoingUpActivity::loop() {
+void PipkinLiftActivity::loop() {
   const bool back = mappedInput.wasReleased(MappedInputManager::Button::Back);
   if (back && page_ == Page::Title) {
     shelf::leave(renderer, mappedInput);
@@ -940,12 +940,12 @@ void GoingUpActivity::loop() {
     }
   } else if (page_ == Page::Cast) {
     if (left || up) {
-      castIdx_ = (castIdx_ + goingup::kSpeciesCount - 1) % goingup::kSpeciesCount;
+      castIdx_ = (castIdx_ + pipkinlift::kSpeciesCount - 1) % pipkinlift::kSpeciesCount;
       requestUpdate();
       return;
     }
     if (right || down) {
-      castIdx_ = (castIdx_ + 1) % goingup::kSpeciesCount;
+      castIdx_ = (castIdx_ + 1) % pipkinlift::kSpeciesCount;
       requestUpdate();
       return;
     }

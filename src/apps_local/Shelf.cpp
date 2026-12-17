@@ -22,7 +22,7 @@
 #include "einkboy/EinkBoyActivity.h"
 #include "forehead/ForeheadActivity.h"
 #include "go/GoActivity.h"
-#include "goingup/GoingUpActivity.h"
+#include "pipkinlift/PipkinLiftActivity.h"
 #include "hackernews/HackerNewsActivity.h"
 #include "hearts/HeartsActivity.h"
 #include "hex/HexActivity.h"
@@ -89,7 +89,7 @@ constexpr shelf::Item kGames[] = {
     {"TABLETOP", &icon_tabletop_32, &TabletopActivity::create},
     {"EINKBOY", &icon_einkboy_32, &EinkBoyActivity::create, true},
     {"TRAIN TRACKS", &icon_traintracks_32, &TrainTracksActivity::create},
-    {"GOING UP!", &icon_goingup_32, &GoingUpActivity::create},
+    {"PIPKIN LIFT", &icon_pipkinlift_32, &PipkinLiftActivity::create},
 };
 constexpr shelf::Item kApps[] = {
     {"STUDY", &icon_study_32, &StudyActivity::create},

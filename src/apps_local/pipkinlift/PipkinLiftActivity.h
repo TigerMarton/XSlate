@@ -4,14 +4,14 @@
 
 #include "../../activities/Activity.h"
 #include "../ui/ToyboxScreen.h"
-#include "GoingUpCore.h"
+#include "PipkinLiftCore.h"
 
-// Going Up! (The Pipkins) — Cybiko-inspired e-ink elevator dispatcher game.
-class GoingUpActivity final : public Activity {
+// Pipkin Lift — Cybiko-inspired e-ink elevator dispatcher game starring The Pipkins.
+class PipkinLiftActivity final : public Activity {
  public:
-  GoingUpActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
-      : Activity("GoingUp", renderer, mappedInput) {}
-  ~GoingUpActivity() override = default;
+  PipkinLiftActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
+      : Activity("PipkinLift", renderer, mappedInput) {}
+  ~PipkinLiftActivity() override = default;
 
   static std::unique_ptr<Activity> create(GfxRenderer& renderer, MappedInputManager& mappedInput);
 
@@ -89,7 +89,7 @@ class GoingUpActivity final : public Activity {
   uint32_t lastTickMs_ = 0;
   uint32_t refreshCount_ = 0;
 
-  goingup::Engine engine_;
-  goingup::HighScores scores_;
+  pipkinlift::Engine engine_;
+  pipkinlift::HighScores scores_;
   toybox::Interactions interactions_;
 };

@@ -2,7 +2,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include "../../src/apps_local/goingup/GoingUpCore.h"
+#include "../../src/apps_local/pipkinlift/PipkinLiftCore.h"
 
 static int checks = 0;
 #define CHECK(expr)                                                                         \
@@ -15,7 +15,7 @@ static int checks = 0;
   } while (0)
 
 int main() {
-  using namespace goingup;
+  using namespace pipkinlift;
 
   // 1. Level scaling & combo math
   CHECK(floorsForLevel(1) == 5);
@@ -104,6 +104,6 @@ int main() {
   CHECK(decoded.entries[0].level == 4);
   CHECK(std::strcmp(decoded.entries[0].tag, "YOU") == 0);
 
-  std::printf("goingup: %d checks, 0 failed\n", checks);
+  std::printf("pipkinlift: %d checks, 0 failed\n", checks);
   return 0;
 }
