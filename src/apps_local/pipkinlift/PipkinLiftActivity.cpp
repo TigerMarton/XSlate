@@ -20,7 +20,6 @@ namespace fui = freeink::ui;
 
 constexpr int kMargin = toybox::kMargin;
 constexpr int kGap = toybox::kGutter;
-constexpr uint32_t kTickIntervalMs = 2000;
 constexpr uint32_t kDeepCleanEvery = 40;
 constexpr char kScorePath[] = "/.crosspoint/pipkinlift.cfg";
 constexpr char kLogTag[] = "PIPKINLIFT";
@@ -65,7 +64,6 @@ void PipkinLiftActivity::onEnter() {
   page_ = Page::Title;
   menuCursor_ = 0;
   deepClean_ = true;
-  lastTickMs_ = millis();
   requestUpdate();
 }
 
@@ -100,7 +98,6 @@ void PipkinLiftActivity::startNewGame() {
   engine_.startNewGame(toybox::seed());
   newRecord_ = false;
   page_ = Page::Playing;
-  lastTickMs_ = millis();
   deepClean_ = true;
   requestUpdate();
 }
@@ -143,12 +140,11 @@ PipkinLiftActivity::PlayLayout PipkinLiftActivity::computePlayLayout() const {
   return L;
 }
 
-void PipkinLiftActivity::drawPipkin(const int speciesIdx, const int x, const int y, const int frameIdx, const int scale,
-                                 const bool grumpy) const {
+void PipkinLiftActivity::drawPipkin(const int speciesIdx, const int x, const int y, const int scale,
+                                    const bool grumpy) const {
   const auto& sp = pipkinlift::kSpecies[std::clamp(speciesIdx, 0, pipkinlift::kSpeciesCount - 1)];
-  const int f = frameIdx & 1;
   for (int r = 0; r < pipkinlift::kSpriteSize; ++r) {
-    const char* row = sp.frames[f][r];
+    const char* row = sp.sprite[r];
     for (int c = 0; c < pipkinlift::kSpriteSize; ++c) {
       const char ch = row[c];
       if (ch == '.') continue;
@@ -236,9 +232,9 @@ void PipkinLiftActivity::renderTitle(const int sw, const int sh) const {
   const int groupW = spW * 3 + spGap * 2;
   const int sx = (sw - groupW) / 2;
   const int sy = boxY + boxH - spW - 14;
-  drawPipkin(0, sx, sy, 0, spScale);
-  drawPipkin(4, sx + spW + spGap, sy, 0, spScale);
-  drawPipkin(5, sx + (spW + spGap) * 2, sy, 0, spScale);
+  drawPipkin(0, sx, sy, spScale);
+  drawPipkin(4, sx + spW + spGap, sy, spScale);
+  drawPipkin(5, sx + (spW + spGap) * 2, sy, spScale);
 
   // Best score line
   char bestBuf[40];
@@ -375,7 +371,7 @@ void PipkinLiftActivity::renderPlaying(const int sw, const int) const {
   const int cabSpY = cabY + carH - cabSpW - 5;
   for (int i = 0; i < engine_.cabCount; ++i) {
     const int px = carX + 4 + i * (cabSpW + 1);
-    drawPipkin(engine_.cab[i].species, px, cabSpY, engine_.animFrame, cabScale);
+    drawPipkin(engine_.cab[i].species, px, cabSpY, cabScale);
   }
 
   // Closed sliding doors overlay (subtle diagonal stripe so you can still tell riders are onboard)
@@ -425,8 +421,8 @@ void PipkinLiftActivity::renderPlaying(const int sw, const int) const {
       const auto& p = engine_.waiting[f][i];
       const int sx = L.lobbyX + 4 + i * slotW;
       const int sy = floorLineY - 8 - spSize;
-      const int ratioPct = (p.patienceMs * 100) / std::max<int32_t>(1, p.maxPatienceMs);
-      drawPipkin(p.species, sx, sy, engine_.animFrame ^ (i & 1), spScale, ratioPct < 30);
+      const int ratioPct = (p.patienceTurns * 100) / std::max<int>(1, p.maxPatienceTurns);
+      drawPipkin(p.species, sx, sy, spScale, ratioPct < 30);
 
       // Destination floor badge right beside the Pipkin
       const int tagX = sx + spSize + 2;
@@ -513,7 +509,7 @@ void PipkinLiftActivity::renderCast(const int sw, const int sh) const {
   const int portX = (sw - portSize) / 2;
   const int portY = top + toybox::kTileCut.lineHeight + 16;
   renderer.drawRect(portX, portY, portSize, portSize, 4, true);
-  drawPipkin(castIdx_, portX + 12, portY + 12, engine_.animFrame, 10);
+  drawPipkin(castIdx_, portX + 12, portY + 12, 10);
 
   // Name & role
   int y = portY + portSize + 20;
@@ -564,6 +560,7 @@ void PipkinLiftActivity::renderHelp(const int sw, const int sh) const {
       "- TAPPING YOUR CURRENT FLOOR OPENS IT.",
       "",
       "HOW TO SCORE:",
+      "- TURN-BASED: EACH MOVE COSTS 1 TURN.",
       "- SOLID BLACK FLOOR = RIDER DROP-OFF.",
       "- DOT / ARROW = PIPKIN WAITING.",
       "- CAR HOLDS UP TO 4 PIPKINS AT ONCE.",
@@ -700,6 +697,19 @@ void PipkinLiftActivity::render(RenderLock&& lock) {
   renderer.displayBuffer(deep ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
 }
 
+void PipkinLiftActivity::applyActionResult(const pipkinlift::ActionResult& res) {
+  if (!res.changed) return;
+  if (res.shiftCleared) {
+    page_ = Page::LevelWin;
+    deepClean_ = true;
+  } else if (res.gameOver) {
+    recordScoreIfHigh();
+    page_ = Page::GameOver;
+    deepClean_ = true;
+  }
+  requestUpdate();
+}
+
 void PipkinLiftActivity::handleConfirm() {
   switch (page_) {
     case Page::Title:
@@ -723,24 +733,16 @@ void PipkinLiftActivity::handleConfirm() {
         requestUpdate();
       }
       break;
-    case Page::Playing: {
-      const auto res = engine_.toggleDoors();
-      if (res.shiftCleared) {
-        page_ = Page::LevelWin;
-        deepClean_ = true;
-      }
-      requestUpdate();
+    case Page::Playing:
+      applyActionResult(engine_.toggleDoors());
       break;
-    }
     case Page::Paused:
       page_ = Page::Playing;
-      lastTickMs_ = millis();
       requestUpdate();
       break;
     case Page::LevelWin:
       engine_.initLevel(engine_.level + 1);
       page_ = Page::Playing;
-      lastTickMs_ = millis();
       deepClean_ = true;
       requestUpdate();
       break;
@@ -850,13 +852,11 @@ bool PipkinLiftActivity::handleTouch(const int x, const int y) {
   if (page_ == Page::Playing) {
     const PlayLayout L = computePlayLayout();
     if (L.btnUp.contains(x, y)) {
-      engine_.moveBy(1);
-      requestUpdate();
+      applyActionResult(engine_.moveBy(1));
       return true;
     }
     if (L.btnDown.contains(x, y)) {
-      engine_.moveBy(-1);
-      requestUpdate();
+      applyActionResult(engine_.moveBy(-1));
       return true;
     }
     if (L.btnDoors.contains(x, y)) {
@@ -881,12 +881,7 @@ bool PipkinLiftActivity::handleTouch(const int x, const int y) {
       const int rowFromTop = (y - L.towerTop) / std::max(1, L.floorH);
       const int floorIdx = (engine_.numFloors - 1) - rowFromTop;
       if (floorIdx >= 0 && floorIdx < engine_.numFloors) {
-        const auto res = engine_.dispatchToFloor(floorIdx);
-        if (res.shiftCleared) {
-          page_ = Page::LevelWin;
-          deepClean_ = true;
-        }
-        requestUpdate();
+        applyActionResult(engine_.dispatchToFloor(floorIdx));
         return true;
       }
     }
@@ -895,8 +890,8 @@ bool PipkinLiftActivity::handleTouch(const int x, const int y) {
 }
 
 void PipkinLiftActivity::loop() {
-  // Sample all edge-triggered inputs BEFORE taking RenderLock so no button
-  // press or tap is ever silently dropped while a slow e-ink refresh is in flight.
+  // Turn-based: zero background timer refreshes. Every input is sampled before
+  // acquiring RenderLock so presses and taps are never dropped.
   const bool back = mappedInput.wasReleased(MappedInputManager::Button::Back);
   if (back && page_ == Page::Title) {
     shelf::leave(renderer, mappedInput);
@@ -912,14 +907,25 @@ void PipkinLiftActivity::loop() {
   const bool right = mappedInput.wasReleased(MappedInputManager::Button::Right);
   const bool confirm = playing ? mappedInput.wasPressed(MappedInputManager::Button::Confirm)
                                : mappedInput.wasReleased(MappedInputManager::Button::Confirm);
+
   int tx = 0;
   int ty = 0;
-  const bool tapped = mappedInput.wasScreenTapped(tx, ty);
-  const bool hasInput = back || up || down || left || right || confirm || tapped;
+  bool touched = false;
+  bool swallowOnHandle = false;
+  if (playing) {
+    // Fire gameplay buttons immediately on touch-down (below header chrome)
+    // to eliminate finger-lift latency and micro-drag rejections.
+    if (mappedInput.wasScreenTouchPressed(tx, ty) && ty >= toybox::kChromeHeight) {
+      touched = true;
+      swallowOnHandle = true;
+    }
+  } else {
+    touched = mappedInput.wasScreenTapped(tx, ty);
+  }
 
-  // Use a blocking lock whenever real user input arrived so clicks/taps are never lost.
-  RenderLock lock(hasInput ? RenderLock::Mode::Blocking : RenderLock::Mode::Try);
-  if (!lock.ownsLock()) return;
+  if (!back && !up && !down && !left && !right && !confirm && !touched) return;
+
+  RenderLock lock(RenderLock::Mode::Blocking);
 
   if (back) {
     if (page_ == Page::Playing) {
@@ -927,7 +933,6 @@ void PipkinLiftActivity::loop() {
       requestUpdate();
     } else if (page_ == Page::Paused) {
       page_ = Page::Playing;
-      lastTickMs_ = millis();
       requestUpdate();
     } else {
       page_ = (page_ == Page::Cast || page_ == Page::Help || page_ == Page::Scores) ? returnPage_ : Page::Title;
@@ -961,13 +966,11 @@ void PipkinLiftActivity::loop() {
     }
   } else if (page_ == Page::Playing) {
     if (up) {
-      engine_.moveBy(1);
-      requestUpdate();
+      applyActionResult(engine_.moveBy(1));
       return;
     }
     if (down) {
-      engine_.moveBy(-1);
-      requestUpdate();
+      applyActionResult(engine_.moveBy(-1));
       return;
     }
   }
@@ -976,23 +979,9 @@ void PipkinLiftActivity::loop() {
     return;
   }
 
-  if (tapped) {
-    if (handleTouch(tx, ty)) return;
-  }
-
-  // 2-second simulation tick during active play so e-ink stays responsive to input
-  if (page_ == Page::Playing) {
-    const uint32_t now = millis();
-    if (now - lastTickMs_ >= kTickIntervalMs) {
-      const int32_t elapsed = static_cast<int32_t>(std::min<uint32_t>(now - lastTickMs_, 4000));
-      lastTickMs_ = now;
-      const auto res = engine_.advance(elapsed);
-      if (res.gameOver) {
-        recordScoreIfHigh();
-        page_ = Page::GameOver;
-        deepClean_ = true;
-      }
-      requestUpdate();
+  if (touched) {
+    if (handleTouch(tx, ty) && swallowOnHandle) {
+      mappedInput.swallowCurrentTouch();
     }
   }
 }

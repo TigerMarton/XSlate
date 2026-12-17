@@ -5,7 +5,7 @@
 #include <cstdio>
 #include <cstring>
 
-// Pipkin Lift — freestanding core engine.
+// Pipkin Lift — freestanding turn-based core engine.
 // No Arduino or renderer headers, so the whole game loop, scoring, combo math,
 // species sprites, and high-score serialization are host-testable.
 namespace pipkinlift {
@@ -27,11 +27,11 @@ struct Species {
   int patiencePct;  // 100 = 1.00x, 145 = 1.45x, 72 = 0.72x
   int weight;
   bool speedBonus;
-  // Two 9x9 animation frames; chars: '.' transparent, '0'..'3' 4-shade LCD ink
-  const char* frames[2][kSpriteSize];
+  // Crisp 9x9 static sprite; chars: '.' transparent, '0'..'3' 4-shade LCD ink
+  const char* sprite[kSpriteSize];
 };
 
-// The Pipkins: 6 original 9x9 4-shade pixel-art critters.
+// The Pipkins: 6 original 9x9 4-shade pixel-art critters (static e-ink poses).
 inline constexpr Species kSpecies[kSpeciesCount] = {
     {
         "PIP",
@@ -43,28 +43,15 @@ inline constexpr Species kSpecies[kSpeciesCount] = {
         22,
         false,
         {
-            {
-                "...33....",
-                "....3....",
-                "..33333..",
-                ".3111113.",
-                ".3130313.",
-                ".3111113.",
-                "..32223..",
-                "..3.3.3..",
-                ".........",
-            },
-            {
-                "....33...",
-                "....3....",
-                ".........",
-                "..33333..",
-                ".3111113.",
-                ".3130313.",
-                ".3122213.",
-                "..3...3..",
-                ".........",
-            },
+            "...33....",
+            "....3....",
+            "..33333..",
+            ".3111113.",
+            ".3130313.",
+            ".3111113.",
+            "..32223..",
+            "..3.3.3..",
+            ".........",
         },
     },
     {
@@ -77,28 +64,15 @@ inline constexpr Species kSpecies[kSpeciesCount] = {
         22,
         false,
         {
-            {
-                ".........",
-                ".33...33.",
-                "323333323",
-                "321111123",
-                ".3131313.",
-                ".3113113.",
-                "..31113..",
-                "..33.33..",
-                ".........",
-            },
-            {
-                ".........",
-                ".........",
-                ".3333333.",
-                "321111123",
-                "321313123",
-                ".3113113.",
-                "..32223..",
-                ".33...33.",
-                ".........",
-            },
+            ".........",
+            ".33...33.",
+            "323333323",
+            "321111123",
+            ".3131313.",
+            ".3113113.",
+            "..31113..",
+            "..33.33..",
+            ".........",
         },
     },
     {
@@ -111,28 +85,15 @@ inline constexpr Species kSpecies[kSpeciesCount] = {
         22,
         false,
         {
-            {
-                "..3.3....",
-                "...3.....",
-                "..33333..",
-                ".3011113.",
-                ".3031313.",
-                ".3113113.",
-                "311222113",
-                ".3333333.",
-                ".........",
-            },
-            {
-                "...3.3...",
-                "....3....",
-                ".........",
-                "..33333..",
-                ".3011113.",
-                ".3031313.",
-                "311131113",
-                ".3333333.",
-                ".........",
-            },
+            "..3.3....",
+            "...3.....",
+            "..33333..",
+            ".3011113.",
+            ".3031313.",
+            ".3113113.",
+            "311222113",
+            ".3333333.",
+            ".........",
         },
     },
     {
@@ -145,28 +106,15 @@ inline constexpr Species kSpecies[kSpeciesCount] = {
         14,
         false,
         {
-            {
-                "...3333..",
-                "..3222230",
-                ".3333333.",
-                ".3111113.",
-                ".3231323.",
-                ".3111113.",
-                "..32223..",
-                "..33.33..",
-                ".........",
-            },
-            {
-                "....333..",
-                "...322230",
-                ".3333333.",
-                ".3111113.",
-                ".3231323.",
-                ".3112113.",
-                "..32223..",
-                "..3...3..",
-                ".........",
-            },
+            "...3333..",
+            "..3222230",
+            ".3333333.",
+            ".3111113.",
+            ".3231323.",
+            ".3111113.",
+            "..32223..",
+            "..33.33..",
+            ".........",
         },
     },
     {
@@ -179,28 +127,15 @@ inline constexpr Species kSpecies[kSpeciesCount] = {
         10,
         false,
         {
-            {
-                "..33333..",
-                "..32223..",
-                ".3333333.",
-                ".3000003.",
-                ".3030303.",
-                ".3033303.",
-                "..31113..",
-                "..33.33..",
-                ".........",
-            },
-            {
-                "..33333..",
-                "..32223..",
-                ".3333333.",
-                ".3000003.",
-                ".3030303.",
-                ".3033303.",
-                "..32223..",
-                "...3.3...",
-                ".........",
-            },
+            "..33333..",
+            "..32223..",
+            ".3333333.",
+            ".3000003.",
+            ".3030303.",
+            ".3033303.",
+            "..31113..",
+            "..33.33..",
+            ".........",
         },
     },
     {
@@ -213,28 +148,15 @@ inline constexpr Species kSpecies[kSpeciesCount] = {
         10,
         true,
         {
-            {
-                ".3.....3.",
-                "..3.3.3..",
-                ".3333333.",
-                ".3203023.",
-                ".3231323.",
-                "..32223..",
-                "..3.3.3..",
-                ".........",
-                ".........",
-            },
-            {
-                ".........",
-                ".3.3.3.3.",
-                ".3333333.",
-                ".3203023.",
-                ".3231323.",
-                "..32223..",
-                ".3.....3.",
-                ".........",
-                ".........",
-            },
+            ".3.....3.",
+            "..3.3.3..",
+            ".3333333.",
+            ".3203023.",
+            ".3231323.",
+            "..32223..",
+            "..3.3.3..",
+            ".........",
+            ".........",
         },
     },
 };
@@ -248,8 +170,8 @@ struct Rider {
 struct WaitingPipkin {
   uint8_t dest = 0;
   uint8_t species = 0;
-  int32_t patienceMs = 0;
-  int32_t maxPatienceMs = 1;
+  int16_t patienceTurns = 0;
+  int16_t maxPatienceTurns = 1;
 };
 
 struct ScoreEntry {
@@ -329,18 +251,16 @@ struct HighScores {
 
 enum class Phase : uint8_t { Playing, LevelWin, GameOver };
 
-struct ExchangeResult {
+struct ActionResult {
   int dropped = 0;
   int boarded = 0;
   int pointsEarned = 0;
-  bool shiftCleared = false;
-};
-
-struct TickResult {
   int missed = 0;
   int missedFloor = -1;
   bool spawned = false;
+  bool shiftCleared = false;
   bool gameOver = false;
+  bool changed = false;
 };
 
 inline int floorsForLevel(const int level) {
@@ -366,7 +286,6 @@ struct Engine {
   int targetDeliveries = 9;
   int strikes = 0;
   int combo = 0;
-  int animFrame = 0;
 
   int cabFloor = 0;
   bool doorsOpen = false;
@@ -376,11 +295,11 @@ struct Engine {
   WaitingPipkin waiting[kMaxFloors][kMaxWaitingPerFloor] = {};
   int waitingCount[kMaxFloors] = {};
 
-  int32_t spawnTimerMs = 1500;
+  int spawnCooldown = 2;
   // Short banner feedback shown on the floor where the last drop or miss happened
   int noticeFloor = -1;
   char noticeText[16] = {};
-  int32_t noticeMs = 0;
+  int noticeTurns = 0;
 
   uint32_t nextRand() {
     uint32_t x = rngState ? rngState : 0x5A17BEEFu;
@@ -404,6 +323,12 @@ struct Engine {
     return 0;
   }
 
+  int totalWaiting() const {
+    int n = 0;
+    for (int f = 0; f < numFloors; ++f) n += waitingCount[f];
+    return n;
+  }
+
   void startNewGame(const uint32_t seed) {
     rngState = seed ? seed : 0x5A17BEEFu;
     score = 0;
@@ -422,10 +347,10 @@ struct Engine {
     doorsOpen = false;
     cabCount = 0;
     for (int f = 0; f < kMaxFloors; ++f) waitingCount[f] = 0;
-    spawnTimerMs = 2000;
+    spawnCooldown = 2;
     noticeFloor = -1;
     noticeText[0] = '\0';
-    noticeMs = 0;
+    noticeTurns = 0;
     spawnPassenger();
     spawnPassenger();
   }
@@ -443,15 +368,15 @@ struct Engine {
     while (dest == origin) dest = randRange(numFloors);
 
     const uint8_t spIdx = pickSpecies();
-    // E-ink tuned patience: 28.5s on Lv1 down to 18s floor, scaled by Pipkin personality.
-    const int32_t baseMs = std::max<int32_t>(18000, 30000 - level * 1500);
-    const int32_t maxMs = (baseMs * kSpecies[spIdx].patiencePct) / 100;
+    // Turn-based patience: 14 turns on Lv1 down to 8 turns floor, scaled by Pipkin personality.
+    const int baseTurns = std::max(8, 15 - level);
+    const int maxTurns = std::max(5, (baseTurns * kSpecies[spIdx].patiencePct + 50) / 100);
 
     WaitingPipkin& slot = waiting[origin][waitingCount[origin]++];
     slot.dest = static_cast<uint8_t>(dest);
     slot.species = spIdx;
-    slot.patienceMs = maxMs;
-    slot.maxPatienceMs = std::max<int32_t>(1, maxMs);
+    slot.patienceTurns = static_cast<int16_t>(maxTurns);
+    slot.maxPatienceTurns = static_cast<int16_t>(maxTurns);
     return true;
   }
 
@@ -467,37 +392,42 @@ struct Engine {
     return ridersForFloor(f) > 0 || (waitingCount[f] > 0 && cabCount < kMaxCapacity);
   }
 
-  // Move car to targetFloor; if already there, toggles doors and exchanges riders.
-  ExchangeResult dispatchToFloor(const int targetFloor) {
-    ExchangeResult res;
+  // Move car to targetFloor (1 turn); if already there, toggles doors.
+  ActionResult dispatchToFloor(const int targetFloor) {
+    ActionResult res;
     if (phase != Phase::Playing || targetFloor < 0 || targetFloor >= numFloors) return res;
     if (targetFloor == cabFloor) {
       return toggleDoors();
     }
     doorsOpen = false;
     cabFloor = targetFloor;
+    res.changed = true;
+    stepTurn(res);
     return res;
   }
 
-  ExchangeResult moveBy(const int delta) {
+  ActionResult moveBy(const int delta) {
     const int next = cabFloor + delta;
     if (next < 0 || next >= numFloors) return {};
     return dispatchToFloor(next);
   }
 
-  ExchangeResult toggleDoors() {
-    ExchangeResult res;
+  ActionResult toggleDoors() {
+    ActionResult res;
     if (phase != Phase::Playing) return res;
     doorsOpen = !doorsOpen;
+    res.changed = true;
     if (doorsOpen) {
-      res = processFloorExchange();
+      processFloorExchange(res);
+      if (!res.shiftCleared) {
+        stepTurn(res);
+      }
     }
     return res;
   }
 
-  ExchangeResult processFloorExchange() {
-    ExchangeResult res;
-    if (phase != Phase::Playing) return res;
+  void processFloorExchange(ActionResult& res) {
+    if (phase != Phase::Playing) return;
 
     // 1. Drop off riders whose destination matches cabFloor
     int kept = 0;
@@ -521,12 +451,12 @@ struct Engine {
     if (res.dropped > 0) {
       noticeFloor = cabFloor;
       std::snprintf(noticeText, sizeof(noticeText), "+%d", res.pointsEarned);
-      noticeMs = 2000;
+      noticeTurns = 2;
       if (delivered >= targetDeliveries) {
         score += 300 * level;
         phase = Phase::LevelWin;
         res.shiftCleared = true;
-        return res;
+        return;
       }
     }
 
@@ -541,54 +471,37 @@ struct Engine {
       Rider& r = cab[cabCount++];
       r.dest = next.dest;
       r.species = next.species;
-      r.waitRatioPct = static_cast<uint8_t>(std::clamp<int32_t>((next.patienceMs * 100) / next.maxPatienceMs, 0, 100));
+      r.waitRatioPct =
+          static_cast<uint8_t>(std::clamp<int>((next.patienceTurns * 100) / std::max<int>(1, next.maxPatienceTurns), 0, 100));
       ++res.boarded;
     }
-
-    return res;
   }
 
-  TickResult advance(const int32_t dtMs) {
-    TickResult res;
-    if (phase != Phase::Playing || dtMs <= 0) return res;
+  void stepTurn(ActionResult& res) {
+    if (phase != Phase::Playing) return;
 
-    animFrame ^= 1;
-
-    if (noticeMs > 0) {
-      noticeMs -= dtMs;
-      if (noticeMs <= 0) {
-        noticeMs = 0;
+    // Expire previous notice banner after its display turns
+    if (noticeTurns > 0) {
+      --noticeTurns;
+      if (noticeTurns == 0 && res.dropped == 0) {
         noticeFloor = -1;
         noticeText[0] = '\0';
       }
     }
 
-    // Auto-board if doors are already open and someone is waiting
-    if (doorsOpen && waitingCount[cabFloor] > 0 && cabCount < kMaxCapacity) {
-      processFloorExchange();
-    }
-
-    // Spawn timer (e-ink friendly cadence: 5.15s on Lv1 down to 3.0s)
-    spawnTimerMs -= dtMs;
-    if (spawnTimerMs <= 0) {
-      res.spawned = spawnPassenger();
-      const int32_t baseInterval = std::max<int32_t>(3000, 5500 - level * 350);
-      spawnTimerMs = baseInterval + randRange(1500);
-    }
-
-    // Drain waiting patience
+    // Drain waiting patience by 1 turn
     for (int f = 0; f < numFloors; ++f) {
       int out = 0;
       for (int i = 0; i < waitingCount[f]; ++i) {
-        waiting[f][i].patienceMs -= dtMs;
-        if (waiting[f][i].patienceMs <= 0) {
+        --waiting[f][i].patienceTurns;
+        if (waiting[f][i].patienceTurns <= 0) {
           ++res.missed;
           res.missedFloor = f;
           ++strikes;
           combo = 0;
           noticeFloor = f;
           std::snprintf(noticeText, sizeof(noticeText), "MISS!");
-          noticeMs = 2000;
+          noticeTurns = 2;
         } else {
           waiting[f][out++] = waiting[f][i];
         }
@@ -597,11 +510,17 @@ struct Engine {
       if (strikes >= kMaxStrikes) {
         phase = Phase::GameOver;
         res.gameOver = true;
-        return res;
+        return;
       }
     }
 
-    return res;
+    // Spawn new Pipkin every few turns (or immediately if building is empty)
+    --spawnCooldown;
+    if (spawnCooldown <= 0 || (totalWaiting() == 0 && cabCount == 0)) {
+      res.spawned = spawnPassenger();
+      const int minGap = (level >= 4) ? 1 : 2;
+      spawnCooldown = minGap + randRange(2);
+    }
   }
 };
 

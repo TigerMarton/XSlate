@@ -42,7 +42,7 @@ int main() {
       CHECK(e.waiting[f][i].dest != f);
       CHECK(e.waiting[f][i].dest < e.numFloors);
       CHECK(e.waiting[f][i].species < kSpeciesCount);
-      CHECK(e.waiting[f][i].patienceMs > 0);
+      CHECK(e.waiting[f][i].patienceTurns > 0);
     }
   }
   CHECK(totalWaiting == 2);
@@ -52,17 +52,21 @@ int main() {
   e.cabCount = 0;
   e.cabFloor = 0;
   e.doorsOpen = false;
-  e.waiting[2][0] = {4, 5 /* Zippy */, 15000, 20000};  // 75% patience -> speed bonus
+  e.spawnCooldown = 10;
+  e.waiting[2][0] = {4, 5 /* Zippy */, 9, 10};  // 90% patience -> after 1 move turn: 80% -> speed bonus
   e.waitingCount[2] = 1;
 
-  // First dispatch moves car to floor 2 (doors remain closed)
+  // First dispatch moves car to floor 2 (costs 1 turn; patience 9 -> 8)
   auto r1 = e.dispatchToFloor(2);
+  CHECK(r1.changed);
   CHECK(e.cabFloor == 2);
   CHECK(!e.doorsOpen);
   CHECK(r1.boarded == 0);
+  CHECK(e.waiting[2][0].patienceTurns == 8);
 
-  // Second dispatch to current floor opens doors and boards Zippy
+  // Second dispatch to current floor opens doors and boards Zippy before turn drain
   auto r2 = e.dispatchToFloor(2);
+  CHECK(r2.changed);
   CHECK(e.doorsOpen);
   CHECK(r2.boarded == 1);
   CHECK(e.cabCount == 1);
@@ -80,16 +84,24 @@ int main() {
   CHECK(e.delivered == 1);
   CHECK(e.combo == 1);
 
-  // 4. Strikes and game over
-  e.strikes = 2;
-  e.waiting[0][0] = {1, 0, 500, 20000};
+  // 4. Closing doors is free (0 turn drain)
+  e.waiting[0][0] = {1, 0, 5, 10};
   e.waitingCount[0] = 1;
-  auto t = e.advance(1000);
-  CHECK(t.missed == 1);
-  CHECK(t.gameOver);
+  auto rClose = e.toggleDoors();
+  CHECK(rClose.changed);
+  CHECK(!e.doorsOpen);
+  CHECK(e.waiting[0][0].patienceTurns == 5);
+
+  // 5. Strikes and game over on turn advance
+  e.strikes = 2;
+  e.waiting[0][0] = {1, 0, 1, 10};
+  e.waitingCount[0] = 1;
+  auto rMiss = e.moveBy(-1);
+  CHECK(rMiss.missed == 1);
+  CHECK(rMiss.gameOver);
   CHECK(e.phase == Phase::GameOver);
 
-  // 5. High scores insert + encode/decode round-trip
+  // 6. High scores insert + encode/decode round-trip
   HighScores hs;
   CHECK(hs.insert("YOU", 3000, 4));
   CHECK(std::strcmp(hs.entries[0].tag, "YOU") == 0);
