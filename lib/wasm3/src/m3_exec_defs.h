@@ -44,6 +44,48 @@ d_m3BeginExternC
 #endif
 
 
+#if d_m3UseTrampoline
+#define d_m3RetSig                  static inline m3ret_t
+typedef struct M3ExecState {
+    pc_t            pc;
+    m3stack_t       sp;
+    M3MemoryHeader* mem;
+    m3reg_t         r0;
+#if d_m3HasFloat
+    f64             fp0;
+#endif
+} M3ExecState;
+
+#define d_m3ContinueSentinel        ((m3ret_t)(uintptr_t)1)
+typedef m3ret_t (*IM3Operation)(M3ExecState* _es);
+#define d_m3Op(NAME)                M3_NO_UBSAN d_m3RetSig op_##NAME (M3ExecState* _es)
+
+d_m3RetSig RunCode (d_m3OpSig)
+{
+#if d_m3HasFloat
+    M3ExecState es = { _pc, _sp, _mem, _r0, _fp0 };
+#else
+    M3ExecState es = { _pc, _sp, _mem, _r0 };
+#endif
+    for (;;) {
+        IM3Operation op = (IM3Operation)(*es.pc++);
+        m3ret_t r = op(&es);
+        if (M3_UNLIKELY(r != d_m3ContinueSentinel)) {
+            return r;
+        }
+    }
+}
+
+#define nextOpImpl()                RunCode(_es->pc, _es->sp, _es->mem, _es->r0 d_m3TrampFpArg)
+#define jumpOpImpl(PC)              RunCode((pc_t)(PC), _es->sp, _es->mem, _es->r0 d_m3TrampFpArg)
+#if d_m3HasFloat
+#  define d_m3TrampFpArg            , _es->fp0
+#else
+#  define d_m3TrampFpArg
+#endif
+#define nextOpDirect()              return d_m3ContinueSentinel
+#define jumpOpDirect(PC)            do { _es->pc = (pc_t)(PC); return d_m3ContinueSentinel; } while (0)
+#else
 #define d_m3RetSig                  static inline m3ret_t vectorcall
 #if (d_m3EnableOpProfiling || d_m3EnableOpTracing)
 typedef m3ret_t(vectorcall* IM3Operation)(d_m3OpSig, cstr_t i_operationName);
@@ -70,6 +112,7 @@ d_m3RetSig RunCode (d_m3OpSig)
 {
     nextOpDirect();
 }
+#endif // d_m3UseTrampoline
 
 d_m3EndExternC
 

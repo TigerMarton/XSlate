@@ -5,6 +5,8 @@
   "build": {
     "flags": [
       "-DM3_IN_IRAM",
+      "-Dd_m3UseTrampoline=1",
+      "-Dd_m3HasStackSwitching=0",
       "-Dd_m3HasWASI=0",
       "-Dd_m3CodePageAlignSize=16384",
       "-Dd_m3MaxFunctionStackHeight=2048",

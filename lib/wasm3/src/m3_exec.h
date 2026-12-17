@@ -292,8 +292,22 @@ d_m3RetSig Call (d_m3OpSig)
         return possible_trap;
     }
 
+#if d_m3UseTrampoline
+    return RunCode(d_m3OpAllArgs);
+#else
     nextOpDirect();
+#endif
 }
+
+#if d_m3UseTrampoline
+#  define _pc  (_es->pc)
+#  define _sp  (_es->sp)
+#  define _mem (_es->mem)
+#  define _r0  (_es->r0)
+#  if d_m3HasFloat
+#    define _fp0 (_es->fp0)
+#  endif
+#endif
 
 #define d_m3CommutativeOpMacro(RES, REG, TYPE, NAME, OP, ...) \
 d_m3Op(TYPE##_##NAME##_rs)                              \
@@ -1858,32 +1872,32 @@ d_m3Op(UseGas)
 
 // Whether a function's frame fits the stack it is about to be entered on
 static inline
-bool EntryFits (IM3Function i_function, m3stack_t _sp, M3MemoryHeader* _mem)
+bool EntryFits (IM3Function i_function, m3stack_t i_sp, M3MemoryHeader* i_mem)
 {
 #if d_m3SkipStackCheck
     (void)i_function;
-    (void)_sp;
-    (void)_mem;
+    (void)i_sp;
+    (void)i_mem;
     return true;
 #elif d_m3HasStackSwitching
-    IM3Continuation _act = (_mem ? m3MemRuntime(_mem)->activeContinuation : NULL);
+    IM3Continuation _act = (i_mem ? m3MemRuntime(i_mem)->activeContinuation : NULL);
     void*           maxStack = (_act && _act->valStack)
                                  ? (void*)(_act->valStack + _act->numStackSlots)
-                                 : (_mem ? _mem->maxStack : (void*)~(uintptr_t)0);
-    return M3_LIKELY((void*)(_sp + i_function->maxStackSlots) < maxStack);
+                                 : (i_mem ? i_mem->maxStack : (void*)~(uintptr_t)0);
+    return M3_LIKELY((void*)(i_sp + i_function->maxStackSlots) < maxStack);
 #else
-    return M3_LIKELY((void*)(_sp + i_function->maxStackSlots) < _mem->maxStack);
+    return M3_LIKELY((void*)(i_sp + i_function->maxStackSlots) < i_mem->maxStack);
 #endif
 }
 
 // Sets up a function's frame: its locals zeroed, and its constants copied in
 static inline
-void EnterFrame (IM3Function i_function, m3stack_t _sp)
+void EnterFrame (IM3Function i_function, m3stack_t i_sp)
 {
 #if defined(DEBUG)
     i_function->hits++;
 #endif
-    u8* stack = (u8*)((m3slot_t*)_sp + i_function->numRetAndArgSlots);
+    u8* stack = (u8*)((m3slot_t*)i_sp + i_function->numRetAndArgSlots);
 
     memset(stack, 0x0, i_function->numLocalBytes);
     stack += i_function->numLocalBytes;
@@ -4103,6 +4117,16 @@ d_m3RetSig profileJumpOp (d_m3OpSig, cstr_t i_operationName)
 
     nextOpDirect();
 }
+#endif
+
+#if d_m3UseTrampoline
+#  undef _pc
+#  undef _sp
+#  undef _mem
+#  undef _r0
+#  ifdef _fp0
+#    undef _fp0
+#  endif
 #endif
 
 d_m3EndExternC
