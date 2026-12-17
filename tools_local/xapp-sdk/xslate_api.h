@@ -88,6 +88,13 @@ XSLATE_IMPORT(sys_prevent_sleep) void sys_prevent_sleep(int32_t on);
 XSLATE_IMPORT(sys_leave) void sys_leave(void);
 XSLATE_IMPORT(sys_log) void sys_log(const char* msg);
 
+// Optional Network (gated by "network" permission in manifest.json)
+// net_http_get returns bytes written (>= 0, null-terminated), or negative error:
+//   -1 permission denied, -2 Wi-Fi offline, -3 invalid URL/cap, -4 low heap, -5 HTTP/net error.
+XSLATE_IMPORT(net_is_connected) int32_t net_is_connected(void);
+XSLATE_IMPORT(net_last_status) int32_t net_last_status(void);
+XSLATE_IMPORT(net_http_get) int32_t net_http_get(const char* url, void* out_buf, int32_t cap);
+
 #ifdef __cplusplus
 }
 #endif

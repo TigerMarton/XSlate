@@ -6,6 +6,7 @@
 #include <HalStorage.h>
 #include <Logging.h>
 #include <Memory.h>
+#include <WiFi.h>
 #include <m3_env.h>
 #include <wasm3.h>
 
@@ -18,6 +19,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "../../network/HttpDownloader.h"
 #include "../Shelf.h"
 #include "../ui/Toybox.h"
 #include "../ui/ToyboxFonts.h"
@@ -31,6 +33,7 @@ constexpr char kLogTag[] = "WASM";
 constexpr uint32_t kWasmStackBytes = 16 * 1024;
 constexpr size_t kMaxWasmFileBytes = 2 * 1024 * 1024;
 constexpr size_t kMaxAppDataFileBytes = 64 * 1024;
+constexpr size_t kMaxHttpResponseBytes = 32 * 1024;
 
 inline WasmAppActivity* hostOf(IM3Runtime runtime) {
   return static_cast<WasmAppActivity*>(m3_GetUserData(runtime));
@@ -413,6 +416,61 @@ m3ApiRawFunction(host_sys_log) {
   m3ApiSuccess();
 }
 
+// ---- Optional Network API (gated by "network" permission in manifest.json) --
+
+m3ApiRawFunction(host_net_is_connected) {
+  m3ApiReturnType(int32_t);
+  auto* app = hostOf(runtime);
+  if (!app->manifest().permNetwork) m3ApiReturn(0);
+  m3ApiReturn(WiFi.status() == WL_CONNECTED ? 1 : 0);
+}
+
+m3ApiRawFunction(host_net_last_status) {
+  m3ApiReturnType(int32_t);
+  auto* app = hostOf(runtime);
+  if (!app->manifest().permNetwork) m3ApiReturn(0);
+  m3ApiReturn(static_cast<int32_t>(HttpDownloader::lastStatus()));
+}
+
+m3ApiRawFunction(host_net_http_get) {
+  m3ApiReturnType(int32_t);
+  m3ApiGetArg(uint32_t, urlPtr);
+  m3ApiGetArgMem(uint8_t*, outBuf);
+  m3ApiGetArg(int32_t, cap);
+  if (cap <= 0) m3ApiReturn(-3);
+  const uint32_t ucap = static_cast<uint32_t>(cap);
+  m3ApiCheckMem(outBuf, ucap);
+
+  auto* app = hostOf(runtime);
+  if (!app->manifest().permNetwork) m3ApiReturn(-1);
+  if (WiFi.status() != WL_CONNECTED) m3ApiReturn(-2);
+
+  char urlBuf[256];
+  readGuestStr(runtime, urlPtr, urlBuf, sizeof(urlBuf));
+  const std::string url(urlBuf);
+  const bool validScheme = (url.rfind("https://", 0) == 0 || url.rfind("http://", 0) == 0);
+  if (!validScheme) m3ApiReturn(-3);
+  if (!HttpDownloader::hasHeapFloor(url)) m3ApiReturn(-4);
+
+  const size_t maxBytes = std::min<size_t>(ucap - 1, kMaxHttpResponseBytes);
+  size_t received = 0;
+  const bool ok = HttpDownloader::fetchUrl(
+      url,
+      [outBuf, maxBytes, &received](const uint8_t* data, const size_t len) -> bool {
+        if (!data || len == 0) return true;
+        const size_t avail = maxBytes - received;
+        const size_t take = std::min(avail, len);
+        if (take > 0) {
+          std::memcpy(outBuf + received, data, take);
+          received += take;
+        }
+        return received < maxBytes;
+      });
+  outBuf[received] = '\0';
+  if (!ok && received == 0) m3ApiReturn(-5);
+  m3ApiReturn(static_cast<int32_t>(received));
+}
+
 M3Result linkXSlateApi(IM3Module mod) {
   const auto link = [mod](const char* name, const char* sig, M3RawCall fn) -> M3Result {
     M3Result r = m3_LinkRawFunction(mod, "xslate", name, sig, fn);
@@ -450,6 +508,10 @@ M3Result linkXSlateApi(IM3Module mod) {
   if ((r = link("sys_prevent_sleep", "v(i)", host_sys_prevent_sleep))) return r;
   if ((r = link("sys_leave", "v()", host_sys_leave))) return r;
   if ((r = link("sys_log", "v(i)", host_sys_log))) return r;
+
+  if ((r = link("net_is_connected", "i()", host_net_is_connected))) return r;
+  if ((r = link("net_last_status", "i()", host_net_last_status))) return r;
+  if ((r = link("net_http_get", "i(iii)", host_net_http_get))) return r;
   return m3Err_none;
 }
 
