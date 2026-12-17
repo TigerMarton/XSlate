@@ -157,14 +157,33 @@ void buildMenu(toybox::Screen& screen, const MenuModel& model) {
   toybox::absoluteChrome(screen);
   toybox::headerBand(screen, header);
 
-  // The band is the way into the chooser, and out of it. The whole band, not
-  // the mark alone: a 32px glyph is under half a thumb, and the rest of the
-  // strip carries nothing a tap could otherwise mean. Registered AFTER the
-  // header, so the chip inside it is registered first -- both carry the same
-  // action, so the order is belt and braces rather than load-bearing.
-  //
-  // A hit region and nothing else; a StyleSet left unset would be replaced by
-  // the default button look and paint a slab over the title.
+  const fui::Rect panel = screen.device().screen();
+
+  // Paper, because the band is a filled black slab, and only while browsing:
+  // the corner is DONE's while choosing.
+  const int16_t markX = static_cast<int16_t>(panel.width - toybox::kIconSize - toybox::kMargin);
+  const int16_t storeBoxSize = 30;
+  const int16_t storeGap = 18;
+  const int16_t storeX = static_cast<int16_t>(markX - storeGap - storeBoxSize);
+  const int16_t storeY = toybox::bandCenterY(screen, storeBoxSize);
+
+  // Register the Store '+' icon hit region FIRST (before the full-band ActionChoose
+  // fallback) so tapping the Store icon opens the on-device XSlate Store directly.
+  if (!choosing) {
+    const fui::Rect bandRect = toybox::headerBandRect(screen);
+    fui::StyleSet invisible;
+    invisible.explicitlySet = true;
+    fui::ButtonProps storeBtn;
+    storeBtn.action = ActionOpenStore;
+    storeBtn.styles = invisible;
+    storeBtn.minTouchSize = 0;
+    const int16_t hitPad = 10;
+    screen.button(storeBtn,
+                  fui::makeRect(static_cast<int16_t>(storeX - hitPad), bandRect.y,
+                                static_cast<int16_t>(storeBoxSize + 2 * hitPad), bandRect.height));
+  }
+
+  // The rest of the band is the way into the chooser, and out of it.
   {
     fui::StyleSet invisible;
     invisible.explicitlySet = true;
@@ -175,11 +194,17 @@ void buildMenu(toybox::Screen& screen, const MenuModel& model) {
     screen.button(band, toybox::headerBandRect(screen));
   }
 
-  const fui::Rect panel = screen.device().screen();
+  if (!choosing) {
+    // Crisp white outlined '+' badge in the black header band for "Get More" Store.
+    const fui::Paint paper = fui::Paint::solid(fui::Color::White);
+    const fui::Rect box = fui::makeRect(storeX, storeY, storeBoxSize, storeBoxSize);
+    screen.target().stroke(box, paper, 2, 6);
+    const int16_t cx = static_cast<int16_t>(storeX + storeBoxSize / 2);
+    const int16_t cy = static_cast<int16_t>(storeY + storeBoxSize / 2);
+    screen.target().fill(fui::makeRect(static_cast<int16_t>(cx - 7), static_cast<int16_t>(cy - 1), 14, 3), paper);
+    screen.target().fill(fui::makeRect(static_cast<int16_t>(cx - 1), static_cast<int16_t>(cy - 7), 3, 14), paper);
+  }
 
-  // Paper, because the band is a filled black slab, and only while browsing:
-  // the corner is DONE's while choosing.
-  const int16_t markX = static_cast<int16_t>(panel.width - toybox::kIconSize - toybox::kMargin);
   if (!choosing && model.mark != nullptr) {
     const fui::Rect markRect =
         fui::makeRect(markX, toybox::bandCenterY(screen, toybox::kIconSize), toybox::kIconSize, toybox::kIconSize);
@@ -187,29 +212,8 @@ void buildMenu(toybox::Screen& screen, const MenuModel& model) {
                            fui::Paint::solid(fui::Color::White));
   }
 
-  // Which page, in the header, where the eye already is.
-  //
-  // The page bar answers this too, and it sits at the bottom of the panel, out
-  // of the fovea while the eyes are on the rows. A cold tester did not misread
-  // the bar; they never looked at it, opened a game from a row position they
-  // had learned on another page, and got a different game. So the count is said
-  // twice: once beside the folder's name, which is the first thing read, and
-  // once on the control that changes it.
-  //
-  // Placed by hand, at UI size, with its INK centred in the visible band --
-  // which is the same rule the mark beside it uses, and is why the two line up.
-  // The component's own rightLabel slot would place it for us and sits it on
-  // the TITLE's line box instead: bottom-aligned to a display cut whose line
-  // box runs well below its glyphs, so a small label lands under the baseline
-  // and reads as dropped. Mario saw it in one screenshot.
-  //
-  // What it has to stop before is whichever thing the corner is holding, and
-  // those are different widths. The chip's is the header component's own
-  // arithmetic -- label + 20, inset 4 from the band's right edge -- mirrored
-  // here in the same order, the way toybox::headerTitleWidth mirrors the rest
-  // of that layout rather than guessing at it.
   if (model.pageCount > 1) {
-    int16_t cornerX = markX;
+    int16_t cornerX = choosing ? markX : storeX;
     if (choosing) {
       const int16_t chipW = static_cast<int16_t>(
           screen.target().measureText(header.trailingText.font, kDoneChip, header.trailingText).width + 20);
@@ -220,7 +224,6 @@ void buildMenu(toybox::Screen& screen, const MenuModel& model) {
     fui::TextStyle style;
     style.font = toybox::kUiFont;
     style.align = fui::TextAlign::Right;
-    // Paper, or it is painted black on a black band and simply is not there.
     style.color = fui::Color::White;
     const fui::Rect box = fui::makeRect(0, toybox::bandCenterY(screen, toybox::kUiCut.inkHeight),
                                         static_cast<int16_t>(cornerX - toybox::kGutter), toybox::kUiCut.inkHeight);

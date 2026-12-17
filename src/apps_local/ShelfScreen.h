@@ -26,6 +26,9 @@ enum : fui::ActionId {
   // pixels and a mode read from a second place is how a tap opens a game the
   // user was trying to hide.
   ActionToggleShown = 5,
+  // The '+' / store icon in the header bar: opens the on-device XSlate Store
+  // pre-filtered to this folder's category (Games or Apps).
+  ActionOpenStore = 6,
 };
 
 // The one word this screen spends on the mode, and it is spent on the way OUT.

@@ -274,6 +274,10 @@ void ShelfFolderActivity::loop() {
     showPage(event.value);
     return;
   }
+  if (event.action == shelfui::ActionOpenStore) {
+    shelf::openStore(folder, renderer, mappedInput);
+    return;
+  }
   if (event.action == shelfui::ActionOpenPlayer) {
     // A destination, not an edit. Nothing about the name changes here any more;
     // PLAYER owns it, and this bar is only how you get there.

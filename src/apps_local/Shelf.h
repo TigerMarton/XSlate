@@ -100,6 +100,9 @@ void refreshInstalledApps();
 // Open folder `index` from Home. Out of range is a no-op and logged.
 void openFolder(int index, GfxRenderer& renderer, MappedInputManager& mappedInput);
 
+// Open the on-device XSlate Store pre-filtered to `folder` (0=Games, 1=Apps).
+void openStore(int folder, GfxRenderer& renderer, MappedInputManager& mappedInput);
+
 // Open item `item` of folder `folder`, and remember which folder it came from
 // so leave() can undo it. False if the item could not be created, in which case
 // nothing was replaced and the caller still owns the screen.

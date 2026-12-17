@@ -14,87 +14,38 @@
 #include "ShelfFolderActivity.h"
 #include "ShelfHidden.h"
 #include "ShelfState.h"
-#include "runtime/AppStoreActivity.h"
-#include "runtime/WasmAppActivity.h"
-#include "runtime/XAppManifest.h"
-#include "battleship/BattleshipActivity.h"
 #include "calculator/CalculatorActivity.h"
 #include "checkers/CheckersActivity.h"
 #include "chess/ChessActivity.h"
-#include "connectfour/ConnectFourActivity.h"
-#include "connections/ConnectionsActivity.h"
-#include "dungeon/DungeonActivity.h"
 #include "einkboy/EinkBoyActivity.h"
-#include "forehead/ForeheadActivity.h"
-#include "go/GoActivity.h"
-#include "pipkinlift/PipkinLiftActivity.h"
 #include "hackernews/HackerNewsActivity.h"
-#include "hearts/HeartsActivity.h"
-#include "hex/HexActivity.h"
-#include "insider/InsiderActivity.h"
 #include "instapaper/InstapaperActivity.h"
-#include "jaipur/JaipurActivity.h"
-#include "knucklebones/KnucklebonesActivity.h"
 #include "minesweeper/MinesweeperActivity.h"
-#include "murdle/MurdleActivity.h"
 #include "notes/NotesActivity.h"
-#include "picross/PicrossActivity.h"
 #include "player/PlayerActivity.h"
 #include "pomodoro/PomodoroActivity.h"
 #include "readingstats/ReadingStatsActivity.h"
-#include "seasalt/SeaSaltActivity.h"
+#include "runtime/AppStoreActivity.h"
+#include "runtime/WasmAppActivity.h"
+#include "runtime/XAppManifest.h"
 #include "sign/SignActivity.h"
 #include "solitaire/SolitaireActivity.h"
 #include "study/StudyActivity.h"
-#include "sudoku/SudokuActivity.h"
-#include "tabletop/TabletopActivity.h"
-#include "toybattle/ToyBattleActivity.h"
-#include "traintracks/TrainTracksActivity.h"
-#include "trivia/TriviaActivity.h"
 #include "ui/ToyboxIcons.h"
-#include "underhand/UnderhandActivity.h"
 #include "wallpapers/WallpapersActivity.h"
-#include "wavelength/WavelengthActivity.h"
 #include "wikipedia/WikipediaActivity.h"
-#include "wordle/WordleActivity.h"
 #include "xkcd/XkcdActivity.h"
-#include "yahtzee/YahtzeeActivity.h"
 
 namespace {
 
-// Icons come from tools_local/toybox/icons.txt via Lucide. Picked for silhouette
-// rather than literalness: a crown, a hull, a grid and a card suit share no
-// shape, so a row is scannable before the label is read.
+// Built-in Games: core classics + hidden EinkBoy. Additional games install onto
+// the SD card via the '+' Store button in the Games header bar.
 constexpr shelf::Item kGames[] = {
     {"CHESS", &icon_chess_32, &ChessActivity::create},
-    {"BATTLESHIP", &icon_battleship_32, &BattleshipActivity::create},
-    {"CONNECTIONS", &icon_connections_32, &ConnectionsActivity::create},
-    {"SOLITAIRE", &icon_solitaire_32, &SolitaireActivity::create},
-    {"HEARTS", &icon_hearts_32, &HeartsActivity::create},
-    {"D&DIAGRAMS", &icon_dungeon_32, &DungeonActivity::create},
-    {"INSIDER", &icon_insider_32, &InsiderActivity::create},
-    {"JAIPUR", &icon_jaipur_32, &JaipurActivity::create},
-    {"SEA SALT", &icon_seasalt_32, &SeaSaltActivity::create},
-    {"MURDLE", &icon_murdle_32, &MurdleActivity::create},
     {"CHECKERS", &icon_checkers_32, &CheckersActivity::create},
-    {"CONNECT FOUR", &icon_connectfour_32, &ConnectFourActivity::create},
-    {"YAHTZEE", &icon_yahtzee_32, &YahtzeeActivity::create},
-    {"KNUCKLEBONES", &icon_knucklebones_32, &KnucklebonesActivity::create},
+    {"SOLITAIRE", &icon_solitaire_32, &SolitaireActivity::create},
     {"MINESWEEPER", &icon_minesweeper_32, &MinesweeperActivity::create},
-    {"SUDOKU", &icon_sudoku_32, &SudokuActivity::create},
-    {"PICROSS", &icon_picross_32, &PicrossActivity::create},
-    {"TOY BATTLE", &icon_toybattle_32, &ToyBattleActivity::create},
-    {"FOREHEAD", &icon_forehead_32, &ForeheadActivity::create},
-    {"TRIVIA", &icon_trivia_32, &TriviaActivity::create},
-    {"WAVELENGTH", &icon_wavelength_32, &WavelengthActivity::create},
-    {"GO", &icon_go_32, &GoActivity::create},
-    {"HEX", &icon_hex_32, &HexActivity::create},
-    {"UNDERHAND", &icon_underhand_32, &UnderhandActivity::create},
-    {"WORDLE", &icon_wordle_32, &WordleActivity::create},
-    {"TABLETOP", &icon_tabletop_32, &TabletopActivity::create},
     {"EINKBOY", &icon_einkboy_32, &EinkBoyActivity::create, true},
-    {"TRAIN TRACKS", &icon_traintracks_32, &TrainTracksActivity::create},
-    {"GET MORE GAMES", &icon_games_32, &AppStoreActivity::createGamesStore},
 };
 constexpr shelf::Item kApps[] = {
     {"STUDY", &icon_study_32, &StudyActivity::create},
@@ -104,15 +55,10 @@ constexpr shelf::Item kApps[] = {
     {"WALLPAPERS", &icon_wallpapers_32, &WallpapersActivity::create},
     {"WIKIPEDIA", &icon_wikipedia_32, &WikipediaActivity::create},
     {"CALCULATOR", &icon_calculator_32, &CalculatorActivity::create},
-    // Card #516. The icon is the Lucide list mark borrowed from Murdle while
-    // the screens are being chosen; a Notes mark comes with the real app.
     {"NOTES", &icon_murdle_face_clues_32, &NotesActivity::create},
-    // Card #762. Appended so no row above it moves.
     {"READING STATS", &icon_readingstats_32, &ReadingStatsActivity::create},
-    // Appended so no row above it moves.
     {"POMODORO", &icon_pomodoro_32, &PomodoroActivity::create},
     {"SIGN", &icon_sign_32, &SignActivity::create},
-    {"GET MORE APPS", &icon_apps_32, &AppStoreActivity::createAppsStore},
 };
 
 // The two rows Home grows, in reading order. Titles are Title Case because
@@ -432,6 +378,16 @@ void openFolder(const int index, GfxRenderer& renderer, MappedInputManager& mapp
   saveIfChanged(index, state.resumeRow[index]);
   setOpenTitle(nullptr);
   replaceWith(ShelfFolderActivity::create(renderer, mappedInput, index), runtimeFolders[index].title);
+}
+
+void openStore(const int folder, GfxRenderer& renderer, MappedInputManager& mappedInput) {
+  if (folder < 0 || folder >= kFolderCount) return;
+  openFolderIndex = folder;
+  homeReturn = true;
+  setOpenTitle(nullptr);
+  auto store = (folder == 1) ? AppStoreActivity::createAppsStore(renderer, mappedInput)
+                             : AppStoreActivity::createGamesStore(renderer, mappedInput);
+  replaceWith(std::move(store), "XSLATE STORE");
 }
 
 bool openItem(const int folder, const int item, GfxRenderer& renderer, MappedInputManager& mappedInput) {
