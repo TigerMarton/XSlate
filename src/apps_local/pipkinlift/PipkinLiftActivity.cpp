@@ -693,7 +693,6 @@ void PipkinLiftActivity::render(RenderLock&& lock) {
 
   const bool deep = deepClean_ || (++refreshCount_ % kDeepCleanEvery == 0);
   deepClean_ = false;
-  lock.unlock();
   renderer.displayBuffer(deep ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
 }
 

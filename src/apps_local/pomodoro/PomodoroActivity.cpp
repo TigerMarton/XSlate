@@ -428,6 +428,5 @@ void PomodoroActivity::render(RenderLock&& lock) {
 
   const bool deep = deepClean_;
   deepClean_ = false;
-  lock.unlock();  // drawing is done; the panel refresh touches no app state
   renderer.displayBuffer(deep ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
 }

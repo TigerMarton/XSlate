@@ -3,6 +3,8 @@
 #include <BoardConfig.h>
 #include <EInkDisplay.h>
 
+#include <atomic>
+
 class HalDisplay {
  public:
   using Controller = BoardConfig::DisplayController;
@@ -168,6 +170,7 @@ class HalDisplay {
 
  private:
   EInkDisplay einkDisplay;
+  std::atomic<int> activeDisplayOps{0};
 };
 
 extern HalDisplay display;

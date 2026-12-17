@@ -633,6 +633,5 @@ void SignActivity::render(RenderLock&& lock) {
     }
   }
 
-  lock.unlock();  // drawing is done; the panel refresh touches no app state
   renderer.displayBuffer();
 }
