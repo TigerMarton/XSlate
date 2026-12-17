@@ -14,6 +14,10 @@
 #if FREEINK_DEVICE_LILYGO
 #include <BoardT5S3.h>
 #endif
+#if FREEINK_DEVICE_PICCO && FREEINK_TOUCH_TMA525C
+#include <driver/gpio.h>
+#include <driver/rtc_io.h>
+#endif
 
 // Dev-build synthetic input (see lib/DevInput/DevInputInjector.h): every input
 // read consults the injector's frame first, so a host-scheduled tap or button
@@ -143,6 +147,26 @@ void HalGPIO::begin() {
   }
 #else
   _deviceType = DeviceType::X4;
+#endif
+#if FREEINK_DEVICE_PICCO && FREEINK_TOUCH_TMA525C
+  // InputManager::prepareForDeepSleep() routes Picco touch RST (GPIO10),
+  // INT (GPIO11), and GPIO12 into the RTC IO domain with pulldowns enabled.
+  // ESP32-S3 retains RTC pad mux/pulldown state across deep-sleep wake and
+  // software/USB resets (e.g. esptool flashing), preventing digital RST
+  // toggling and INT pullup/interrupts until explicitly de-initialized.
+  {
+    const auto& t = BoardConfig::ACTIVE.touch;
+    for (const int8_t pin : {t.reset, t.irq, int8_t(12)}) {
+      if (pin < 0) continue;
+      const auto g = static_cast<gpio_num_t>(pin);
+      gpio_hold_dis(g);
+      rtc_gpio_hold_dis(g);
+      rtc_gpio_pulldown_dis(g);
+      rtc_gpio_pullup_dis(g);
+      rtc_gpio_deinit(g);
+      gpio_reset_pin(g);
+    }
+  }
 #endif
   inputMgr.begin();
 
