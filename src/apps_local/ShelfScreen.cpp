@@ -167,31 +167,45 @@ void buildMenu(toybox::Screen& screen, const MenuModel& model) {
   const int16_t storeX = static_cast<int16_t>(markX - storeGap - storeBoxSize);
   const int16_t storeY = toybox::bandCenterY(screen, storeBoxSize);
 
-  // Register the Store '+' icon hit region FIRST (before the full-band ActionChoose
-  // fallback) so tapping the Store icon opens the on-device XSlate Store directly.
-  if (!choosing) {
-    const fui::Rect bandRect = toybox::headerBandRect(screen);
-    fui::StyleSet invisible;
-    invisible.explicitlySet = true;
-    fui::ButtonProps storeBtn;
-    storeBtn.action = ActionOpenStore;
-    storeBtn.styles = invisible;
-    storeBtn.minTouchSize = 0;
-    const int16_t hitPad = 10;
-    screen.button(storeBtn,
-                  fui::makeRect(static_cast<int16_t>(storeX - hitPad), bandRect.y,
-                                static_cast<int16_t>(storeBoxSize + 2 * hitPad), bandRect.height));
-  }
-
-  // The rest of the band is the way into the chooser, and out of it.
+  // Register the rest of the header band as ActionChoose (show/hide chooser),
+  // explicitly excluding the Store '+' hit region so they never overlap, and
+  // register the Store '+' button on top (last) so FreeInkUI always matches it.
   {
+    const fui::Rect bandRect = toybox::headerBandRect(screen);
     fui::StyleSet invisible;
     invisible.explicitlySet = true;
     fui::ButtonProps band;
     band.action = ActionChoose;
     band.styles = invisible;
     band.minTouchSize = 0;
-    screen.button(band, toybox::headerBandRect(screen));
+
+    if (!choosing) {
+      const int16_t hitPad = 14;
+      const int16_t storeHitX = static_cast<int16_t>(storeX - hitPad);
+      const int16_t storeHitW = static_cast<int16_t>(storeBoxSize + 2 * hitPad);
+      const int16_t storeHitRight = static_cast<int16_t>(storeHitX + storeHitW);
+
+      // Left portion of header band -> ActionChoose
+      if (storeHitX > bandRect.x) {
+        screen.button(band, fui::makeRect(bandRect.x, bandRect.y,
+                                          static_cast<int16_t>(storeHitX - bandRect.x), bandRect.height));
+      }
+      // Right portion (folder mark) -> ActionChoose
+      if (storeHitRight < bandRect.x + bandRect.width) {
+        screen.button(band, fui::makeRect(storeHitRight, bandRect.y,
+                                          static_cast<int16_t>(bandRect.x + bandRect.width - storeHitRight),
+                                          bandRect.height));
+      }
+
+      // Store '+' icon hit region on top -> ActionOpenStore
+      fui::ButtonProps storeBtn;
+      storeBtn.action = ActionOpenStore;
+      storeBtn.styles = invisible;
+      storeBtn.minTouchSize = 0;
+      screen.button(storeBtn, fui::makeRect(storeHitX, bandRect.y, storeHitW, bandRect.height));
+    } else {
+      screen.button(band, bandRect);
+    }
   }
 
   if (!choosing) {
