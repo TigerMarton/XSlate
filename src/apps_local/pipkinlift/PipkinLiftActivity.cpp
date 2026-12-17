@@ -20,8 +20,8 @@ namespace fui = freeink::ui;
 
 constexpr int kMargin = toybox::kMargin;
 constexpr int kGap = toybox::kGutter;
-constexpr uint32_t kTickIntervalMs = 1000;
-constexpr uint32_t kDeepCleanEvery = 25;
+constexpr uint32_t kTickIntervalMs = 2000;
+constexpr uint32_t kDeepCleanEvery = 40;
 constexpr char kScorePath[] = "/.crosspoint/pipkinlift.cfg";
 constexpr char kLogTag[] = "PIPKINLIFT";
 
@@ -895,13 +895,30 @@ bool PipkinLiftActivity::handleTouch(const int x, const int y) {
 }
 
 void PipkinLiftActivity::loop() {
+  // Sample all edge-triggered inputs BEFORE taking RenderLock so no button
+  // press or tap is ever silently dropped while a slow e-ink refresh is in flight.
   const bool back = mappedInput.wasReleased(MappedInputManager::Button::Back);
   if (back && page_ == Page::Title) {
     shelf::leave(renderer, mappedInput);
     return;
   }
 
-  RenderLock lock(back ? RenderLock::Mode::Blocking : RenderLock::Mode::Try);
+  const bool playing = (page_ == Page::Playing);
+  const bool up =
+      playing ? mappedInput.wasPressed(MappedInputManager::Button::Up) : mappedInput.wasReleased(MappedInputManager::Button::Up);
+  const bool down = playing ? mappedInput.wasPressed(MappedInputManager::Button::Down)
+                            : mappedInput.wasReleased(MappedInputManager::Button::Down);
+  const bool left = mappedInput.wasReleased(MappedInputManager::Button::Left);
+  const bool right = mappedInput.wasReleased(MappedInputManager::Button::Right);
+  const bool confirm = playing ? mappedInput.wasPressed(MappedInputManager::Button::Confirm)
+                               : mappedInput.wasReleased(MappedInputManager::Button::Confirm);
+  int tx = 0;
+  int ty = 0;
+  const bool tapped = mappedInput.wasScreenTapped(tx, ty);
+  const bool hasInput = back || up || down || left || right || confirm || tapped;
+
+  // Use a blocking lock whenever real user input arrived so clicks/taps are never lost.
+  RenderLock lock(hasInput ? RenderLock::Mode::Blocking : RenderLock::Mode::Try);
   if (!lock.ownsLock()) return;
 
   if (back) {
@@ -919,13 +936,6 @@ void PipkinLiftActivity::loop() {
     }
     return;
   }
-
-  // Physical button navigation
-  const bool up = mappedInput.wasReleased(MappedInputManager::Button::Up);
-  const bool down = mappedInput.wasReleased(MappedInputManager::Button::Down);
-  const bool left = mappedInput.wasReleased(MappedInputManager::Button::Left);
-  const bool right = mappedInput.wasReleased(MappedInputManager::Button::Right);
-  const bool confirm = mappedInput.wasReleased(MappedInputManager::Button::Confirm);
 
   if (page_ == Page::Title) {
     if (up) {
@@ -966,17 +976,15 @@ void PipkinLiftActivity::loop() {
     return;
   }
 
-  int tx = 0;
-  int ty = 0;
-  if (mappedInput.wasScreenTapped(tx, ty)) {
+  if (tapped) {
     if (handleTouch(tx, ty)) return;
   }
 
-  // 1-second simulation tick during active play (crisp on e-ink)
+  // 2-second simulation tick during active play so e-ink stays responsive to input
   if (page_ == Page::Playing) {
     const uint32_t now = millis();
     if (now - lastTickMs_ >= kTickIntervalMs) {
-      const int32_t elapsed = static_cast<int32_t>(std::min<uint32_t>(now - lastTickMs_, 3000));
+      const int32_t elapsed = static_cast<int32_t>(std::min<uint32_t>(now - lastTickMs_, 4000));
       lastTickMs_ = now;
       const auto res = engine_.advance(elapsed);
       if (res.gameOver) {
