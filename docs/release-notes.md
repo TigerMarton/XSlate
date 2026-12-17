@@ -21,6 +21,22 @@ Everything above the marker is written by hand.
 
 <!-- releases, newest first -->
 
+### 2.0.0
+
+- **SD-Card WebAssembly App System (`wasm3` + `xslate_v1` ABI)**: Added a PSRAM-backed `wasm3` runtime with O(1) C-stack trampoline dispatch (`d_m3UseTrampoline=1`), zero IRAM overhead, jailed per-app storage (`/.crosspoint/app-data/<id>/`), and opt-in `"network"` permission (`net_is_connected`, `net_last_status`, `net_http_get`).
+- **On-Device App Store (`glintux/XSlate-Apps`)**: Added a `+` Store button in the **Games** and **Apps** header bars opening `AppStoreActivity` with **Games / Apps / Installed** tabs, SHA-256 checksum verification, Shelf-style numbered pagination + vertical swipe paging, on-screen **Search** keyboard, **Store Menu** (**Update All**, **Multi-Select Install**, **Install All Stock Games**, **Install All in Tab**, **Refresh Catalog**), and a **Settings → General → App Store Updates** shortcut.
+- **Built-In Split & ~1.1 MB Flash Reclaimed**: Kept **Chess, Checkers, Solitaire, Minesweeper, hidden EinkBoy**, and **all 11 Apps** built-in while migrating all 24 remaining games (including **Pipkin Lift**) plus **Unit Converter** and **Daily Quote** to [`glintux/XSlate-Apps`](https://github.com/glintux/XSlate-Apps) (**27 live packages**), dropping EEGO A4 / X4 Pro Flash usage from ~92.2% to **79.2%**.
+- **Community App SDK & Docs**: Published [docs/xapp-sdk.md](xapp-sdk.md), freestanding `xslate_api.h` / `xslate_fmt.h`, starter template, GitHub Actions CI, and automatic WASM import auditing (`-fno-builtin`) in `glintux/XSlate-Apps`.
+
+### 1.3.1
+
+- **Pipkin Lift (Dual Mode)**: Added **Pipkin Lift**, a Cybiko-inspired elevator dispatcher starring The Pipkins with selectable **Turn-Based** and **Real-Time** modes.
+- **EEGO A4 Display Concurrency Fix**: Fixed an SPI / `CMD_POWER_OFF` concurrency race between Core 0's `controllerIdle()` and Core 1's `displayBuffer()` via `HalDisplay::activeDisplayOps` guarding and holding `RenderLock` across panel refreshes.
+
+### 1.3.0
+
+- **Upstream Sync & EEGO A4 Improvements**: Integrated upstream CrossPoint, CrossInk, and CrossPlay updates (including **Pipkin Lift** predecessors, **Pomodoro**, **Sign**, and **Tabletop** refinements), improved EEGO A4 ghosting refresh cadence, and fixed accidental power-off on simultaneous Up + Down presses.
+
 ### 1.2.0
 
 - **XSlate Rebrand, Icon & OTA**: Rebranded firmware, Web UI, hostnames (`xslate.local`), AP SSID (`XSlate`), and docs from XMarginalia to **XSlate** (retaining **Marginalia** for the in-book AI Companion and keeping `/.crosspoint` SD paths compatible across upgrades), adopted the **Diagonal Split Slate** 1-bit boot/site mark, repointed OTA release checks to `glintux/XSlate`, and updated `OtaUpdater` to strip `xslate-v` / `xmarginalia-v` tag prefixes.

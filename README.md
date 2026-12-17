@@ -10,6 +10,7 @@
 
 <p align="center">
   <a href="#why-xslate-exists">Why XSlate Exists</a> &middot;
+  <a href="#sd-card-app-system--app-store-xslate-20">App Store &amp; SDK</a> &middot;
   <a href="#marginalia-ai-companion-companion-bridge">Marginalia AI</a> &middot;
   <a href="#audiobookshelf-sd-plugin">Audiobookshelf</a> &middot;
   <a href="#what-is-on-it">What is on it</a> &middot;
@@ -31,6 +32,16 @@ Dedicated e-ink readers such as the **Xteink X4 Pro**, **Onyx BOOX Picco**, **EE
 4. **Broad Hardware & Safe Flashing Coverage**: Ships verified release images for **X4 Pro**, **BOOX Picco** (preserving vendor `safeboot` via app-only `0xE0000` writes), and **EEGO A4 / A4 Lite**, backed by all-PSRAM wolfSSL TLS buffers, PSRAM display shadow buffers, hardened OPDS parsing, and zero-rebuild USB tooling.
 
 For a file-by-file breakdown of everything XSlate adds or changes relative to CrossPoint, CrossInk, and CrossPlay, see [docs/xslate-differences.md](docs/xslate-differences.md) and [docs/picco.md](docs/picco.md).
+
+---
+
+## SD-Card App System & App Store (XSlate 2.0)
+
+Starting in **XSlate 2.0.0**, games and add-on apps run as portable **WebAssembly (`.xapp`)** bundles directly from your SD card inside a PSRAM-backed `wasm3` runtime—reclaiming **~1.1 MB of firmware Flash** while letting you install or update apps over Wi-Fi without reflashing:
+
+- **Curated Built-Ins + On-Device Store:** **Chess**, **Checkers**, **Solitaire**, **Minesweeper**, hidden **EinkBoy**, and **all 11 Apps** stay built-in offline. Tap the **`+`** icon in the **Games** or **Apps** header to browse the live catalog at [`glintux/XSlate-Apps`](https://github.com/glintux/XSlate-Apps) (**25 Games + 2 Apps** ready out of the box).
+- **Pagination, Search, Multi-Select & Updates:** Browse with Shelf-style numbered pages and vertical swipes, filter with the on-screen **Search** keyboard, batch-install via **`MENU → Multi-Select Install`** or **`Install All Stock Games`**, and update anytime from **`MENU → Update All`** or **Settings → General → App Store Updates**.
+- **Build & Publish Your Own Apps (`xslate_v1` SDK):** Compile freestanding C/C++ games or networked apps (`net_http_get`) into tiny `2–11 KB` `.xapp` packages with `clang --target=wasm32`. See [docs/xapp-sdk.md](docs/xapp-sdk.md) and [`glintux/XSlate-Apps`](https://github.com/glintux/XSlate-Apps) for the full ABI reference, starter template, and PR instructions.
 
 ---
 
