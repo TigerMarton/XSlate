@@ -48,6 +48,7 @@ class AppStoreActivity final : public Activity {
     bool hasStoragePerm = false;
     bool hasSleepPerm = false;
     bool hasNetPerm = false;
+    bool hasNearbyPerm = false;
   };
 
   struct Rect {
@@ -79,6 +80,8 @@ class AppStoreActivity final : public Activity {
   void stepPage(int delta);
   void clampSelection();
 
+  void drawFittedCentered(int maxFontId, int x, int y, int w, int h, const char* text, bool black) const;
+  void drawWrappedText(int maxFontId, int x, int y, int w, int h, const char* text, bool black, bool centered) const;
   void drawButton(const Rect& r, const char* label, bool filled, int fontId = 0) const;
   void renderTabs(int sw) const;
   void renderList(int sw, int sh) const;

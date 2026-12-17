@@ -1234,17 +1234,49 @@ void WasmAppActivity::renderErrorScreen() {
 
   const int sw = renderer.getScreenWidth();
   const int sh = renderer.getScreenHeight();
-  const int y = sh / 2 - 60;
-  const int tw = renderer.getTextWidth(toybox::kUiFontId, errorTitle_.c_str());
-  toybox::drawCapsCentered(renderer, toybox::kUiFontId, (sw - tw) / 2, y, 40, errorTitle_.c_str(), true);
+  const int margin = toybox::kMargin;
+  const int full = sw - 2 * margin;
+  const int cardY = toybox::kBodyTop + 48;
+  const int cardH = std::max(200, sh - cardY - margin - 48);
+  renderer.drawRect(margin, cardY, full, cardH, 3, true);
 
-  const int dw = renderer.getTextWidth(toybox::kTileFontId, errorDetail_.c_str());
-  toybox::drawCapsCentered(renderer, toybox::kTileFontId, std::max(16, (sw - dw) / 2), y + 48, 28,
-                           errorDetail_.c_str(), true);
+  auto drawWrapped = [&](const int fontId, const int x, const int y, const int w, const int h, const char* text) {
+    if (!text || !text[0]) return;
+    const int lineH = (fontId == toybox::kUiFontId ? toybox::kUiCut.inkHeight : toybox::kTileCut.inkHeight) + 10;
+    const int maxLines = std::max(1, h / lineH);
+    std::vector<std::string> lines;
+    size_t pos = 0;
+    const size_t n = std::strlen(text);
+    while (pos < n && static_cast<int>(lines.size()) < maxLines) {
+      while (pos < n && text[pos] == ' ') ++pos;
+      if (pos >= n) break;
+      size_t len = 0, lastSpace = std::string::npos;
+      std::string probe;
+      while (pos + len < n && text[pos + len] != '\n') {
+        probe.push_back(text[pos + len]);
+        if (text[pos + len] == ' ') lastSpace = len;
+        if (renderer.getTextWidth(fontId, probe.c_str()) > w) {
+          if (lastSpace != std::string::npos && lastSpace > 0) len = lastSpace;
+          else if (len == 0) len = 1;
+          break;
+        }
+        ++len;
+      }
+      lines.emplace_back(text + pos, len);
+      pos += len;
+      while (pos < n && (text[pos] == ' ' || text[pos] == '\n')) ++pos;
+    }
+    int curY = y + std::max(0, (h - static_cast<int>(lines.size()) * lineH) / 2);
+    for (const auto& l : lines) {
+      const int lw = renderer.getTextWidth(fontId, l.c_str());
+      toybox::drawCapsCentered(renderer, fontId, std::max(x, x + (w - lw) / 2), curY, lineH, l.c_str(), true);
+      curY += lineH;
+    }
+  };
 
-  const char* hint = "PRESS BACK TO RETURN";
-  const int hw = renderer.getTextWidth(toybox::kTileFontId, hint);
-  toybox::drawCapsCentered(renderer, toybox::kTileFontId, (sw - hw) / 2, y + 96, 28, hint, true);
+  drawWrapped(toybox::kUiFontId, margin + 16, cardY + 24, full - 32, 64, errorTitle_.c_str());
+  drawWrapped(toybox::kTileFontId, margin + 16, cardY + 96, full - 32, std::max(48, cardH - 156), errorDetail_.c_str());
+  drawWrapped(toybox::kTileFontId, margin + 16, cardY + cardH - 48, full - 32, 32, "PRESS BACK TO RETURN");
   renderer.displayBuffer(HalDisplay::HALF_REFRESH);
 }
 

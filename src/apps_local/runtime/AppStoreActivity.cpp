@@ -207,6 +207,7 @@ bool AppStoreActivity::parseCatalogFile(const char* path) {
         if (std::strcmp(p, "storage") == 0) e.hasStoragePerm = true;
         else if (std::strcmp(p, "prevent_sleep") == 0) e.hasSleepPerm = true;
         else if (std::strcmp(p, "network") == 0) e.hasNetPerm = true;
+        else if (std::strcmp(p, "nearby") == 0) e.hasNearbyPerm = true;
       }
     }
     if (!e.id.empty() && !e.downloadUrl.empty()) {
@@ -486,6 +487,106 @@ void AppStoreActivity::clampSelection() {
   }
 }
 
+namespace {
+int fontInkHeight(const int fontId) {
+  if (fontId == toybox::kHugeFontId) return toybox::kHugeCut.inkHeight;
+  if (fontId == toybox::kLargeFontId) return toybox::kLargeCut.inkHeight;
+  if (fontId == toybox::kUiFontId) return toybox::kUiCut.inkHeight;
+  return toybox::kTileCut.inkHeight;
+}
+
+int stepDownFont(const int fontId) {
+  if (fontId == toybox::kHugeFontId) return toybox::kLargeFontId;
+  if (fontId == toybox::kLargeFontId) return toybox::kUiFontId;
+  return toybox::kTileFontId;
+}
+}  // namespace
+
+void AppStoreActivity::drawFittedCentered(const int maxFontId, const int x, const int y, const int w, const int h,
+                                          const char* text, const bool black) const {
+  if (!text || !text[0] || w <= 4 || h <= 4) return;
+  int fontId = (maxFontId == 0) ? toybox::kUiFontId : maxFontId;
+  const int maxW = w > 12 ? (w - 12) : w;
+  const int maxH = h > 8 ? (h - 8) : h;
+  while (fontId != toybox::kTileFontId) {
+    const int tw = renderer.getTextWidth(fontId, text);
+    const int ih = fontInkHeight(fontId);
+    if (tw <= maxW && ih <= maxH) break;
+    fontId = stepDownFont(fontId);
+  }
+  const int tw = renderer.getTextWidth(fontId, text);
+  if (tw > maxW) {
+    drawWrappedText(fontId, x + 6, y + 4, maxW, maxH, text, black, true);
+    return;
+  }
+  const int drawX = std::max(x + 2, x + (w - tw) / 2);
+  toybox::drawCapsCentered(renderer, fontId, drawX, y, h, text, black);
+}
+
+void AppStoreActivity::drawWrappedText(const int maxFontId, const int x, const int y, const int w, const int h,
+                                       const char* text, const bool black, const bool centered) const {
+  if (!text || !text[0] || w <= 8 || h <= 8) return;
+  int fontId = (maxFontId == 0) ? toybox::kUiFontId : maxFontId;
+
+  std::vector<std::string> lines;
+  int lineH = 24;
+  while (true) {
+    const int ih = fontInkHeight(fontId);
+    lineH = std::max(22, ih + 10);
+    const int maxLines = std::max(1, std::min(16, h / lineH));
+    lines.clear();
+
+    size_t pos = 0;
+    const size_t totalLen = std::strlen(text);
+    while (pos < totalLen && static_cast<int>(lines.size()) < maxLines) {
+      if (text[pos] == '\n') {
+        lines.emplace_back();
+        ++pos;
+        continue;
+      }
+      while (pos < totalLen && text[pos] == ' ') ++pos;
+      if (pos >= totalLen) break;
+
+      size_t len = 0;
+      size_t lastSpace = std::string::npos;
+      std::string probe;
+      while (pos + len < totalLen && text[pos + len] != '\n') {
+        const char ch = text[pos + len];
+        probe.push_back(ch);
+        if (ch == ' ') lastSpace = len;
+        if (renderer.getTextWidth(fontId, probe.c_str()) > w) {
+          if (lastSpace != std::string::npos && lastSpace > 0) {
+            len = lastSpace;
+          } else if (len == 0) {
+            len = 1;
+          }
+          break;
+        }
+        ++len;
+      }
+      while (len > 0 && text[pos + len - 1] == ' ') --len;
+      lines.emplace_back(text + pos, len);
+      pos += len;
+      while (pos < totalLen && text[pos] == ' ') ++pos;
+      if (pos < totalLen && text[pos] == '\n') ++pos;
+    }
+
+    if (pos >= totalLen || fontId == toybox::kTileFontId) break;
+    fontId = stepDownFont(fontId);
+  }
+
+  const int totalH = static_cast<int>(lines.size()) * lineH;
+  int curY = centered ? std::max(y, y + (h - totalH) / 2) : y;
+  for (const auto& line : lines) {
+    if (!line.empty()) {
+      const int lw = renderer.getTextWidth(fontId, line.c_str());
+      const int drawX = centered ? std::max(x, x + (w - lw) / 2) : x;
+      toybox::drawCapsCentered(renderer, fontId, drawX, curY, lineH, line.c_str(), black);
+    }
+    curY += lineH;
+  }
+}
+
 void AppStoreActivity::drawButton(const Rect& r, const char* label, const bool filled, int fontId) const {
   if (fontId == 0) fontId = toybox::kUiFontId;
   if (filled) {
@@ -494,8 +595,7 @@ void AppStoreActivity::drawButton(const Rect& r, const char* label, const bool f
     renderer.fillRect(r.x, r.y, r.w, r.h, false);
     renderer.drawRect(r.x, r.y, r.w, r.h, 2, true);
   }
-  const int tw = renderer.getTextWidth(fontId, label);
-  toybox::drawCapsCentered(renderer, fontId, r.x + (r.w - tw) / 2, r.y, r.h, label, !filled);
+  drawFittedCentered(fontId, r.x, r.y, r.w, r.h, label, !filled);
 }
 
 void AppStoreActivity::renderTabs(const int sw) const {
@@ -547,9 +647,7 @@ void AppStoreActivity::renderList(const int sw, const int sh) const {
     const char* msg = !searchQuery_.empty()
                           ? "NO MATCHING PACKAGES."
                           : (tab_ == Tab::Installed ? "NO SD APPS INSTALLED YET." : "NO PACKAGES IN THIS CATEGORY.");
-    const int mw = renderer.getTextWidth(toybox::kTileFontId, msg);
-    toybox::drawCapsCentered(renderer, toybox::kTileFontId, (sw - mw) / 2, (listTop + listBottom) / 2 - 16, 32, msg,
-                             true);
+    drawWrappedText(toybox::kTileFontId, kMargin, listTop, full, listBottom - listTop, msg, true, true);
   } else {
     const int start = page * perPage;
     const int end = std::min(itemCount, start + perPage);
@@ -692,7 +790,7 @@ void AppStoreActivity::renderSearch(const int sw, const int sh) {
   const int fieldH = 68;
   renderer.drawRect(kMargin, fieldY, full, fieldH, 3, true);
   const std::string shown = searchQuery_.empty() ? "TYPE TO SEARCH..." : (searchQuery_ + "_");
-  toybox::drawCapsCentered(renderer, toybox::kLargeFontId, kMargin + 16, fieldY, fieldH, shown.c_str(), true);
+  drawFittedCentered(toybox::kUiFontId, kMargin + 8, fieldY, full - 16, fieldH, shown.c_str(), true);
 
   const auto matches = filteredIndices();
   char info[48];
@@ -720,48 +818,34 @@ void AppStoreActivity::renderDetail(const int sw, const int sh) const {
   const int full = sw - 2 * kMargin;
   int y = toybox::kBodyTop;
 
-  const int nw = renderer.getTextWidth(toybox::kLargeFontId, pkg.name.c_str());
-  toybox::drawCapsCentered(renderer, toybox::kLargeFontId, (sw - nw) / 2, y, toybox::kLargeCut.inkHeight,
-                           pkg.name.c_str(), true);
-  y += toybox::kLargeCut.inkHeight + 12;
+  drawFittedCentered(toybox::kLargeFontId, kMargin, y, full, 64, pkg.name.c_str(), true);
+  y += 68;
 
   char meta[64];
   const unsigned kb = std::max(1u, static_cast<unsigned>((pkg.sizeBytes + 512) / 1024));
   std::snprintf(meta, sizeof(meta), "%s  |  V%s  |  %u KB",
                 pkg.category == xapp::Category::App ? "APP" : "GAME", pkg.version.c_str(), kb);
-  const int mw = renderer.getTextWidth(toybox::kTileFontId, meta);
-  toybox::drawCapsCentered(renderer, toybox::kTileFontId, (sw - mw) / 2, y, 28, meta, true);
-  y += 40;
+  drawFittedCentered(toybox::kTileFontId, kMargin, y, full, 28, meta, true);
+  y += 38;
   renderer.fillRect(kMargin, y, full, 2, true);
-  y += 18;
+  y += 16;
 
-  // Word-wrap summary up to 4 lines
-  const std::string& desc = pkg.summary;
-  size_t pos = 0;
-  for (int line = 0; line < 4 && pos < desc.size(); ++line) {
-    size_t take = std::min<size_t>(34, desc.size() - pos);
-    if (pos + take < desc.size()) {
-      const size_t sp = desc.rfind(' ', pos + take);
-      if (sp != std::string::npos && sp > pos) take = sp - pos;
-    }
-    std::string slice = desc.substr(pos, take);
-    for (char& c : slice) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-    toybox::drawCapsCentered(renderer, toybox::kTileFontId, kMargin, y, 28, slice.c_str(), true);
-    y += 32;
-    pos += take;
-    while (pos < desc.size() && desc[pos] == ' ') ++pos;
-  }
+  // Pixel-accurate word-wrap for summary
+  std::string upperDesc = pkg.summary;
+  for (char& c : upperDesc) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+  const int fy = sh - kMargin - kFooterH;
+  const int buttonsTop = (inst && inst->version != pkg.version) ? (fy - kFooterH - kGap) : fy;
+  const int descH = std::max(64, buttonsTop - y - 56);
+  drawWrappedText(toybox::kTileFontId, kMargin, y, full, descH, upperDesc.c_str(), true, false);
 
-  y += 12;
-  char perms[64];
-  std::snprintf(perms, sizeof(perms), "BY %s   PERMS:%s%s%s%s", pkg.author.c_str(),
+  char perms[96];
+  std::snprintf(perms, sizeof(perms), "BY %s   PERMS:%s%s%s%s%s", pkg.author.c_str(),
                 pkg.hasStoragePerm ? " SAVE" : "", pkg.hasSleepPerm ? " AWAKE" : "",
-                pkg.hasNetPerm ? " NET" : "",
-                (!pkg.hasStoragePerm && !pkg.hasSleepPerm && !pkg.hasNetPerm) ? " NONE" : "");
-  toybox::drawCapsCentered(renderer, toybox::kTileFontId, kMargin, y, 28, perms, true);
+                pkg.hasNetPerm ? " NET" : "", pkg.hasNearbyPerm ? " NEARBY" : "",
+                (!pkg.hasStoragePerm && !pkg.hasSleepPerm && !pkg.hasNetPerm && !pkg.hasNearbyPerm) ? " NONE" : "");
+  drawWrappedText(toybox::kTileFontId, kMargin, buttonsTop - 48, full, 40, perms, true, false);
 
   // Action buttons at bottom
-  const int fy = sh - kMargin - kFooterH;
   const int half = (full - kGap) / 2;
   if (!inst) {
     drawButton({kMargin, fy, half, kFooterH}, "BACK", false, toybox::kUiFontId);
@@ -779,15 +863,18 @@ void AppStoreActivity::renderDetail(const int sw, const int sh) const {
 void AppStoreActivity::renderStatus(const int sw, const int sh, const char* heading, const char* body,
                                     const bool showRetry) const {
   const int full = sw - 2 * kMargin;
-  const int cy = sh / 2 - 40;
-  const int hw = renderer.getTextWidth(toybox::kLargeFontId, heading);
-  toybox::drawCapsCentered(renderer, toybox::kLargeFontId, (sw - hw) / 2, cy, 42, heading, true);
+  const int fy = sh - kMargin - kFooterH;
+  const int cardTop = toybox::kBodyTop + 48;
+  const int cardH = std::max(200, (showRetry ? fy : (sh - kMargin)) - cardTop - 48);
+  const int innerX = kMargin + 16;
+  const int innerW = full - 32;
+
+  renderer.drawRect(kMargin, cardTop, full, cardH, 3, true);
+  drawFittedCentered(toybox::kLargeFontId, innerX, cardTop + 28, innerW, 72, heading, true);
   if (body && body[0]) {
-    const int bw = renderer.getTextWidth(toybox::kTileFontId, body);
-    toybox::drawCapsCentered(renderer, toybox::kTileFontId, std::max(kMargin, (sw - bw) / 2), cy + 56, 30, body, true);
+    drawWrappedText(toybox::kUiFontId, innerX, cardTop + 112, innerW, std::max(48, cardH - 132), body, true, true);
   }
   if (showRetry) {
-    const int fy = sh - kMargin - kFooterH;
     drawButton({kMargin, fy, full, kFooterH}, "OK", true, toybox::kUiFontId);
   }
 }
