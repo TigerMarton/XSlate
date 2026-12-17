@@ -113,6 +113,8 @@ XSLATE_IMPORT(link_is_first) int32_t link_is_first(void);
 XSLATE_IMPORT(link_peer_name) int32_t link_peer_name(char* out, int32_t cap);
 XSLATE_IMPORT(link_send) int32_t link_send(const void* buf, int32_t len);
 XSLATE_IMPORT(link_recv) int32_t link_recv(void* buf, int32_t cap);
+XSLATE_IMPORT(link_say) int32_t link_say(int32_t note);
+XSLATE_IMPORT(link_take_say) int32_t link_take_say(void);
 XSLATE_IMPORT(link_stop) void link_stop(void);
 
 #ifdef __cplusplus

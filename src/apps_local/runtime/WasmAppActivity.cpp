@@ -738,6 +738,21 @@ m3ApiRawFunction(host_link_recv) {
   m3ApiReturn(app->linkRecv(buf, static_cast<uint8_t>(cap)));
 }
 
+m3ApiRawFunction(host_link_say) {
+  m3ApiReturnType(int32_t);
+  m3ApiGetArg(int32_t, note);
+  auto* app = hostOf(runtime);
+  if (!app->manifest().permNearby) m3ApiReturn(0);
+  m3ApiReturn(app->linkSay(static_cast<uint8_t>(note & 0xFF)));
+}
+
+m3ApiRawFunction(host_link_take_say) {
+  m3ApiReturnType(int32_t);
+  auto* app = hostOf(runtime);
+  if (!app->manifest().permNearby) m3ApiReturn(-1);
+  m3ApiReturn(app->linkTakeSay());
+}
+
 m3ApiRawFunction(host_link_stop) {
   auto* app = hostOf(runtime);
   app->linkStop();
@@ -901,6 +916,8 @@ M3Result linkXSlateApi(IM3Module mod) {
   if ((r = link("link_peer_name", "i(ii)", host_link_peer_name))) return r;
   if ((r = link("link_send", "i(ii)", host_link_send))) return r;
   if ((r = link("link_recv", "i(ii)", host_link_recv))) return r;
+  if ((r = link("link_say", "i(i)", host_link_say))) return r;
+  if ((r = link("link_take_say", "i()", host_link_take_say))) return r;
   if ((r = link("link_stop", "v()", host_link_stop))) return r;
 
   if ((r = linkWasi("proc_exit", "v(i)", wasi_proc_exit))) return r;
@@ -977,6 +994,19 @@ int32_t WasmAppActivity::linkRecv(uint8_t* out, const uint8_t cap) {
   uint8_t len = 0;
   if (!linkSession_->takeIncoming(out, cap, len)) return 0;
   return static_cast<int32_t>(len);
+}
+
+int32_t WasmAppActivity::linkSay(const uint8_t note) {
+  if (!linkActive_ || !linkSession_) return 0;
+  return linkSession_->announce(&note, 1) ? 1 : 0;
+}
+
+int32_t WasmAppActivity::linkTakeSay() {
+  if (!linkActive_ || !linkSession_) return -1;
+  uint8_t note = 0;
+  uint8_t len = 0;
+  if (!linkSession_->takeAnnouncement(&note, 1, len) || len != 1) return -1;
+  return static_cast<int32_t>(note);
 }
 
 void WasmAppActivity::linkStop() {

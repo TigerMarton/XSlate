@@ -53,6 +53,8 @@ class WasmAppActivity final : public Activity {
   int32_t linkPeerName(char* out, int32_t cap) const;
   int32_t linkSend(const uint8_t* data, uint8_t len);
   int32_t linkRecv(uint8_t* out, uint8_t cap);
+  int32_t linkSay(uint8_t note);
+  int32_t linkTakeSay();
   void linkStop();
 
  private:
