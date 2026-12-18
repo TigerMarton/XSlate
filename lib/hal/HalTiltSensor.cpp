@@ -18,6 +18,7 @@ void HalTiltSensor::begin() {
     LOG_ERR("GYR", "SDK IMU not found");
     return;
   }
+  _hasAccel = true;
   // begin() leaves the sensors sampling; stand them by until tilt page turn
   // actually wakes them, so a disabled IMU doesn't drain the battery.
   if (!_sdkImu.sleep()) {
@@ -26,12 +27,42 @@ void HalTiltSensor::begin() {
   // Tilt detection reads the gyro; accelerometer-only parts (SC7A20H) can't drive it.
   _available = _sdkImu.hasGyroscope();
   if (!_available) {
-    LOG_INF("GYR", "IMU has no gyroscope");
+    LOG_INF("GYR", "IMU has no gyroscope (accel available)");
     return;
   }
   _initMs = millis();
   _lastPollMs = millis();
   LOG_INF("GYR", "SDK IMU initialized");
+}
+
+bool HalTiltSensor::wakeForApp() {
+  if (!_hasAccel) return false;
+  if (!_appAwake && !_isAwake) {
+    if (!_sdkImu.wake()) {
+      LOG_ERR("GYR", "IMU app wake failed");
+      return false;
+    }
+  }
+  _appAwake = true;
+  return true;
+}
+
+void HalTiltSensor::sleepForApp() {
+  if (!_appAwake) return;
+  _appAwake = false;
+  if (!_isAwake && _hasAccel) {
+    _sdkImu.sleep();
+  }
+}
+
+bool HalTiltSensor::readAccelMg(int32_t out3[3]) const {
+  if (!_hasAccel || !_appAwake || !out3) return false;
+  Imu::Sample sample{};
+  if (!_sdkImu.read(sample)) return false;
+  out3[0] = static_cast<int32_t>(sample.ax * 1000.0f);
+  out3[1] = static_cast<int32_t>(sample.ay * 1000.0f);
+  out3[2] = static_cast<int32_t>(sample.az * 1000.0f);
+  return true;
 }
 
 bool HalTiltSensor::wake() {
@@ -56,14 +87,18 @@ bool HalTiltSensor::deepSleep() {
     return false;
   }
 
+  clearPendingEvents();
+  _inTilt = false;
+  _isAwake = false;
+  if (_appAwake) {
+    return true;
+  }
+
   if (!_sdkImu.sleep()) {
     LOG_ERR("GYR", "IMU sleep failed");
     return false;
   }
 
-  clearPendingEvents();
-  _inTilt = false;
-  _isAwake = false;
   return true;
 }
 

@@ -113,6 +113,12 @@ int32_t ui_keyboard_open(const char* title, const char* initial, int32_t max_len
 // Poll in app_loop(): 0=idle/open, >0=confirmed (text written to out), -1=cancelled
 XSLATE_IMPORT(ui_keyboard_poll) int32_t ui_keyboard_poll(char* out_buf, int32_t cap);
 
+// IMU Accelerometer (optional hardware; auto-slept on app exit)
+// sys_imu_enable(1) wakes IMU and returns 1 if available, 0 if board has no IMU.
+XSLATE_IMPORT(sys_imu_enable) int32_t sys_imu_enable(int32_t on);
+// Writes [ax_mg, ay_mg, az_mg] in milli-g (1000 == 1g). Returns 1 on success.
+XSLATE_IMPORT(sys_imu_accel) int32_t sys_imu_accel(int32_t* out_3);
+
 // Optional Network (gated by "network" permission in manifest.json)
 XSLATE_IMPORT(net_is_connected) int32_t net_is_connected(void);
 XSLATE_IMPORT(net_last_status) int32_t net_last_status(void);

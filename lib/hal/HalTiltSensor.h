@@ -21,6 +21,8 @@ extern HalTiltSensor halTiltSensor;  // Singleton
 
 class HalTiltSensor {
   bool _available = false;
+  bool _hasAccel = false;
+  bool _appAwake = false;
   mutable Imu _sdkImu;
 
   // Tilt gesture state machine
@@ -58,6 +60,12 @@ class HalTiltSensor {
 
   // True if an IMU is present on this device
   bool isAvailable() const { return _available; }
+
+  // Accelerometer access for SDK / WASM apps (works on both 6-axis and accel-only IMUs).
+  bool hasAccel() const { return _hasAccel; }
+  bool wakeForApp();
+  void sleepForApp();
+  bool readAccelMg(int32_t out3[3]) const;
 
   // Poll the accelerometer and update tilt gesture state.
   void update(const uint8_t mode, const uint8_t orientation, const bool inReader,

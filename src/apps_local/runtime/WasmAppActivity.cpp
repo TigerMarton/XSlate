@@ -5,6 +5,7 @@
 #include <GfxRenderer.h>
 #include <HalClock.h>
 #include <HalStorage.h>
+#include <HalTiltSensor.h>
 #include <Logging.h>
 #include <Memory.h>
 #include <WiFi.h>
@@ -667,6 +668,19 @@ m3ApiRawFunction(host_ui_keyboard_poll) {
   m3ApiReturn(hostOf(runtime)->pollKeyboard(outBuf, cap));
 }
 
+m3ApiRawFunction(host_sys_imu_enable) {
+  m3ApiReturnType(int32_t);
+  m3ApiGetArg(int32_t, on);
+  m3ApiReturn(hostOf(runtime)->setImuEnabled(on != 0));
+}
+
+m3ApiRawFunction(host_sys_imu_accel) {
+  m3ApiReturnType(int32_t);
+  m3ApiGetArgMem(int32_t*, out3);
+  m3ApiCheckMem(out3, 3 * sizeof(int32_t));
+  m3ApiReturn(hostOf(runtime)->readImuAccelMg(out3));
+}
+
 // ---- Optional Network API (gated by "network" permission in manifest.json) --
 
 m3ApiRawFunction(host_net_is_connected) {
@@ -970,6 +984,8 @@ M3Result linkXSlateApi(IM3Module mod) {
   if ((r = link("sys_set_sleep_agenda", "i(i)", host_sys_set_sleep_agenda))) return r;
   if ((r = link("ui_keyboard_open", "i(iiii)", host_ui_keyboard_open))) return r;
   if ((r = link("ui_keyboard_poll", "i(ii)", host_ui_keyboard_poll))) return r;
+  if ((r = link("sys_imu_enable", "i(i)", host_sys_imu_enable))) return r;
+  if ((r = link("sys_imu_accel", "i(i)", host_sys_imu_accel))) return r;
 
   if ((r = link("net_is_connected", "i()", host_net_is_connected))) return r;
   if ((r = link("net_last_status", "i()", host_net_last_status))) return r;
@@ -1111,6 +1127,25 @@ int32_t WasmAppActivity::pollKeyboard(char* out, const int32_t cap) {
   return (n > 0) ? static_cast<int32_t>(n) : 1;
 }
 
+int32_t WasmAppActivity::setImuEnabled(const bool on) {
+  if (!on) {
+    if (imuActive_) {
+      halTiltSensor.sleepForApp();
+      imuActive_ = false;
+    }
+    return 1;
+  }
+  if (imuActive_) return 1;
+  if (!halTiltSensor.wakeForApp()) return 0;
+  imuActive_ = true;
+  return 1;
+}
+
+int32_t WasmAppActivity::readImuAccelMg(int32_t out3[3]) const {
+  if (!imuActive_ || !out3) return 0;
+  return halTiltSensor.readAccelMg(out3) ? 1 : 0;
+}
+
 std::unique_ptr<Activity> WasmAppActivity::create(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                                   const xapp::Manifest& manifest) {
   return makeUniqueNoThrow<WasmAppActivity>(renderer, mappedInput, manifest);
@@ -1226,6 +1261,10 @@ bool WasmAppActivity::loadAndInitWasm() {
 void WasmAppActivity::teardownWasm() {
   if (running_ && fnOnExit_) {
     m3_CallV(fnOnExit_);
+  }
+  if (imuActive_) {
+    halTiltSensor.sleepForApp();
+    imuActive_ = false;
   }
   linkStop();
   running_ = false;

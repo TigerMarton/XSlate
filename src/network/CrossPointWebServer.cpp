@@ -675,10 +675,10 @@ void CrossPointWebServer::begin(GfxRenderer* renderer) {
 
   server->begin();
 
-  if (isFull()) {
-    // Fast binary uploads for the file manager. Dev mode uploads over plain
-    // HTTP instead, which is one fewer listening port for the surface that
-    // stays up the longest.
+  if (isFull() && !BoardConfig::isPicco()) {
+    // Fast binary uploads for the file manager. Dev mode (and BOOX Picco,
+    // which needs the ~4.8 KB internal SRAM for WPA2 AES handshakes) uploads
+    // over plain HTTP instead.
     LOG_DBG("WEB", "Starting WebSocket server on port %d...", wsPort);
     wsServer.reset(new WebSocketsServer(wsPort));
     std::fill(std::begin(wsLastActivity), std::end(wsLastActivity), 0);
@@ -688,8 +688,10 @@ void CrossPointWebServer::begin(GfxRenderer* renderer) {
     LOG_DBG("WEB", "WebSocket server started");
   }
 
-  openDiscoverySocket();
-  LOG_DBG("WEB", "Discovery UDP %s on port %d", discoverySocket >= 0 ? "enabled" : "failed", LOCAL_UDP_PORT);
+  if (!BoardConfig::isPicco()) {
+    openDiscoverySocket();
+    LOG_DBG("WEB", "Discovery UDP %s on port %d", discoverySocket >= 0 ? "enabled" : "failed", LOCAL_UDP_PORT);
+  }
 
   // Do not subscribe the serving task to the task watchdog. Arduino WebServer
   // permits five-second client and ACK waits, which can consume the entire
@@ -722,7 +724,7 @@ void CrossPointWebServer::suspendTransferServices() {
 }
 
 void CrossPointWebServer::resumeTransferServices() {
-  if (!running) return;
+  if (!running || BoardConfig::isPicco()) return;
   if (!wsServer) {
     auto* ws = new (std::nothrow) WebSocketsServer(wsPort);
     if (ws) {

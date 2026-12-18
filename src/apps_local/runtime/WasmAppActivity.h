@@ -61,6 +61,10 @@ class WasmAppActivity final : public Activity {
   int32_t requestKeyboard(const char* title, const char* initial, int32_t maxLen, int32_t inputType);
   int32_t pollKeyboard(char* out, int32_t cap);
 
+  // IMU accelerometer lifecycle helpers (auto-slept on app exit).
+  int32_t setImuEnabled(bool on);
+  int32_t readImuAccelMg(int32_t out3[3]) const;
+
  private:
   bool loadAndInitWasm();
   void teardownWasm();
@@ -83,6 +87,7 @@ class WasmAppActivity final : public Activity {
   bool committedInRender_ = false;
   bool leaveRequested_ = false;
   bool preventSleep_ = false;
+  bool imuActive_ = false;
   bool linkActive_ = false;
   std::unique_ptr<linkplay::Radio> linkRadio_;
   std::unique_ptr<linkplay::Session> linkSession_;

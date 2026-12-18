@@ -540,18 +540,21 @@ void CrossPointWebServerActivity::renderServerRunning() const {
                       EpdFontFamily::BOLD);
     startY += height10 + metrics.verticalSpacing * 2;
 
+    const std::string liveIp = connectedIP.empty() ? WiFi.softAPIP().toString().c_str() : connectedIP;
     std::string hostnameUrl = std::string("http://") + devicehost::mdnsName() + ".local/";
-    std::string ipUrl = tr(STR_OR_HTTP_PREFIX) + connectedIP + "/";
+    std::string liveIpUrl = std::string("http://") + liveIp + "/";
+    std::string ipUrl = tr(STR_OR_HTTP_PREFIX) + liveIp + "/";
 
-    // Show QR code for URL
+    // Show QR code for live IP URL (phones on hotspots frequently fail to resolve .local mDNS)
     const Rect qrBoundsUrl(metrics.contentSidePadding, startY, QR_CODE_WIDTH, QR_CODE_HEIGHT);
-    QrUtils::drawQrCode(renderer, qrBoundsUrl, hostnameUrl);
+    QrUtils::drawQrCode(renderer, qrBoundsUrl, liveIpUrl);
 
-    // Show IP address as fallback
+    // Show IP and mDNS hostname beside the QR
     renderer.drawText(UI_10_FONT_ID, metrics.contentSidePadding + QR_CODE_WIDTH + metrics.verticalSpacing, startY + 80,
-                      hostnameUrl.c_str());
+                      liveIpUrl.c_str());
     renderer.drawText(SMALL_FONT_ID, metrics.contentSidePadding + QR_CODE_WIDTH + metrics.verticalSpacing, startY + 100,
-                      ipUrl.c_str());
+                      hostnameUrl.c_str());
+    (void)ipUrl;
   } else {
     startY += metrics.verticalSpacing * 2;
 
