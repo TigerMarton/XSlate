@@ -23,14 +23,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - pio_env: gh_release
-            asset: firmware.bin
-          - pio_env: sticky-gh_release
-            asset: firmware-sticky.bin
-          - pio_env: x4pro-gh_release
+          - pio_env: gh_release_x4pro
             asset: firmware-x4pro.bin
-          - pio_env: papermono-gh_release
-            asset: firmware-papermono.bin
     steps:
       - uses: actions/checkout@v6
         with:
