@@ -99,6 +99,8 @@ XSLATE_IMPORT(sys_prevent_sleep) void sys_prevent_sleep(int32_t on);
 XSLATE_IMPORT(sys_leave) void sys_leave(void);
 XSLATE_IMPORT(sys_log) void sys_log(const char* msg);
 XSLATE_IMPORT(sys_has_plugin) int32_t sys_has_plugin(const char* plugin_id);
+// Write up to 6 lines (<=512 bytes) to the generic sleep-screen agenda card ("" clears it).
+XSLATE_IMPORT(sys_set_sleep_agenda) int32_t sys_set_sleep_agenda(const char* text);
 
 // Built-in System Keyboard Modal (input_type: 0=Text, 1=Password, 2=Url)
 enum {

@@ -110,6 +110,7 @@ class AppStoreActivity final : public Activity {
   int selectedRow_ = 0;
   int detailIdx_ = -1;
   int promptPluginIdx_ = -1;
+  std::string promptAppId_;
   std::string promptAppName_;
   std::string promptReason_;
   std::vector<int> multiSelected_;

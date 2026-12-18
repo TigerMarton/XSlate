@@ -314,6 +314,42 @@ bool AppStoreActivity::installPackageByIndex(const int idx, std::string& errOut)
   return true;
 }
 
+static bool isPluginDeclined(const std::string& appId, const std::string& pluginId) {
+  const std::string path = std::string(xapp::kAppDataRootDir) + "/" + appId + "/.declined_plugins";
+  HalFile f;
+  if (!Storage.openFileForRead(kLogTag, path.c_str(), f)) return false;
+  char buf[256] = {};
+  const size_t n = f.read(reinterpret_cast<uint8_t*>(buf), sizeof(buf) - 1);
+  f.close();
+  buf[n] = '\0';
+  const std::string needle = pluginId + "\n";
+  return std::string(buf).find(needle) != std::string::npos;
+}
+
+static void markPluginDeclined(const std::string& appId, const std::string& pluginId) {
+  if (appId.empty() || pluginId.empty()) return;
+  const std::string dir = std::string(xapp::kAppDataRootDir) + "/" + appId;
+  Storage.mkdir(dir.c_str(), true);
+  const std::string path = dir + "/.declined_plugins";
+  std::string content;
+  HalFile rf;
+  if (Storage.openFileForRead(kLogTag, path.c_str(), rf)) {
+    char buf[256] = {};
+    const size_t n = rf.read(reinterpret_cast<uint8_t*>(buf), sizeof(buf) - 1);
+    rf.close();
+    content.assign(buf, n);
+  }
+  const std::string entry = pluginId + "\n";
+  if (content.find(entry) == std::string::npos) {
+    content += entry;
+    HalFile wf;
+    if (Storage.openFileForWrite(kLogTag, path.c_str(), wf)) {
+      wf.write(reinterpret_cast<const uint8_t*>(content.data()), content.size());
+      wf.close();
+    }
+  }
+}
+
 void AppStoreActivity::installSelected() {
   if (detailIdx_ < 0 || static_cast<size_t>(detailIdx_) >= catalog_.size()) return;
   const CatalogEntry& pkg = catalog_[detailIdx_];
@@ -321,13 +357,14 @@ void AppStoreActivity::installSelected() {
   if (installPackageByIndex(detailIdx_, errMsg)) {
     loadInstalledCache();
     shelf::refreshInstalledApps();
-    // Check if this app recommends an optional companion plugin not yet installed.
+    // Check if this app recommends an optional companion plugin not yet installed or declined.
     promptPluginIdx_ = -1;
     for (const auto& rp : pkg.recommendedPlugins) {
-      if (xapp::isPluginInstalled(rp.id)) continue;
+      if (xapp::isPluginInstalled(rp.id) || isPluginDeclined(pkg.id, rp.id)) continue;
       for (size_t i = 0; i < catalog_.size(); ++i) {
         if (catalog_[i].category == xapp::Category::Plugin && catalog_[i].id == rp.id) {
           promptPluginIdx_ = static_cast<int>(i);
+          promptAppId_ = pkg.id;
           promptAppName_ = pkg.name;
           promptReason_ = !rp.reason.empty() ? rp.reason : catalog_[i].summary;
           break;
@@ -1178,6 +1215,9 @@ bool AppStoreActivity::handleTouch(const int x, const int y) {
       return true;
     }
     if (Rect{kMargin + half + kGap, fy, half, kFooterH}.contains(x, y)) {
+      if (promptPluginIdx_ >= 0 && static_cast<size_t>(promptPluginIdx_) < catalog_.size()) {
+        markPluginDeclined(promptAppId_, catalog_[promptPluginIdx_].id);
+      }
       promptPluginIdx_ = -1;
       view_ = View::List;
       clampSelection();

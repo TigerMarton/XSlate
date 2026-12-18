@@ -35,13 +35,13 @@ For a file-by-file breakdown of everything XSlate adds or changes relative to Cr
 
 ---
 
-## SD-Card App System & App Store (XSlate 2.0)
+## SD-Card App System, Plugins & App Store (XSlate 2.0 – 2.2)
 
 Starting in **XSlate 2.0.0**, games and add-on apps run as portable **WebAssembly (`.xapp`)** bundles directly from your SD card inside a PSRAM-backed `wasm3` runtime—reclaiming **~1.1 MB of firmware Flash** while letting you install or update apps over Wi-Fi without reflashing:
 
-- **Curated Built-Ins + On-Device Store:** **Chess**, **Checkers**, **Solitaire**, **Minesweeper**, hidden **EinkBoy**, and **all 11 Apps** stay built-in offline. Tap the **`+`** icon in the **Games** or **Apps** header to browse the live catalog at [`glintux/XSlate-Apps`](https://github.com/glintux/XSlate-Apps) (**25 Games + 2 Apps** ready out of the box).
-- **Pagination, Search, Multi-Select & Updates:** Browse with Shelf-style numbered pages and vertical swipes, filter with the on-screen **Search** keyboard, batch-install via **`MENU → Multi-Select Install`** or **`Install All Stock Games`**, and update anytime from **`MENU → Update All`** or **Settings → General → App Store Updates**.
-- **Build & Publish Your Own Apps (`xslate_v1` SDK):** Compile freestanding C/C++ games or networked apps (`net_http_get`) into tiny `2–11 KB` `.xapp` packages with `clang --target=wasm32`. See [docs/xapp-sdk.md](docs/xapp-sdk.md) and [`glintux/XSlate-Apps`](https://github.com/glintux/XSlate-Apps) for the full ABI reference, starter template, and PR instructions.
+- **Curated Built-Ins + Full-Parity Store:** **Chess**, **Checkers**, **Solitaire**, **Minesweeper**, hidden **EinkBoy**, and **all 11 Apps** stay built-in offline. Tap the **`+`** icon in the **Games** or **Apps** header to browse the live catalog at [`glintux/XSlate-Apps`](https://github.com/glintux/XSlate-Apps) (**25 Games + 3 Apps + Optional Web UI Plugins**, including all 23 CrossPlay games at full native/LinkPlay parity, **Tabletop Sandbox**, and **Daybook** Calendar & To-Do).
+- **Pagination, Search, Multi-Select, Plugins & Updates:** Browse **Games**, **Apps**, **Plugins**, and **Installed** tabs with Shelf-style numbered pages and vertical swipes, filter with the on-screen **Search** keyboard, batch-install via **`MENU → Multi-Select Install`** or **`Install All Stock Games`**, and update anytime from **`MENU → Update All`** or **Settings → General → App Store Updates**. Apps that recommend a companion Web UI plugin present an explicit opt-in **`[INSTALL PLUGIN]` / `[NO THANKS]`** prompt (declining is remembered and never blocks standalone use).
+- **Build & Publish Your Own Apps (`xslate_v1` SDK):** Compile freestanding C/C++ or `wasi-sdk` games, networked apps (`net_http_get` / `net_download_file`), LinkPlay multiplayer games (`link_send` / `link_say`), and productivity apps using the built-in system keyboard (`ui_keyboard_open` / `ui_keyboard_poll`) and generic sleep-screen agenda (`sys_set_sleep_agenda`). See [docs/xapp-sdk.md](docs/xapp-sdk.md) and [`glintux/XSlate-Apps`](https://github.com/glintux/XSlate-Apps) for the full ABI reference, starter template, and PR instructions.
 
 ---
 

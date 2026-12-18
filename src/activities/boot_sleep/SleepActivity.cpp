@@ -918,6 +918,41 @@ void SleepActivity::renderDefaultSleepScreen() const {
   renderer.drawCenteredText(UI_10_FONT_ID, pageHeight / 2 + 70, tr(STR_CROSSPLAY), true, EpdFontFamily::BOLD);
   renderer.drawCenteredText(SMALL_FONT_ID, pageHeight / 2 + 95, tr(STR_SLEEPING));
 
+  // Optional generic sleep-screen agenda written by calendar/productivity .xapp bundles
+  HalFile agFile;
+  if (Storage.openFileForRead("SLP", "/.crosspoint/sleep-agenda.txt", agFile)) {
+    char buf[513] = {};
+    const size_t n = agFile.read(reinterpret_cast<uint8_t*>(buf), 512);
+    agFile.close();
+    buf[n] = '\0';
+    std::vector<std::string> lines;
+    const char* p = buf;
+    while (*p && lines.size() < 6) {
+      const char* nl = std::strchr(p, '\n');
+      std::string ln = nl ? std::string(p, static_cast<size_t>(nl - p)) : std::string(p);
+      while (!ln.empty() && (ln.back() == '\r' || ln.back() == ' ')) ln.pop_back();
+      if (!ln.empty()) lines.push_back(std::move(ln));
+      if (!nl) break;
+      p = nl + 1;
+    }
+    if (!lines.empty()) {
+      const int lineH = renderer.getLineHeight(SMALL_FONT_ID) + 4;
+      const int cardH = static_cast<int>(lines.size()) * lineH + 20;
+      const int cardW = pageWidth - 48;
+      const int cardY = pageHeight - cardH - 24;
+      if (cardY > pageHeight / 2 + 122) {
+        renderer.drawRect(24, cardY, cardW, cardH, 2, true);
+        int y = cardY + 10;
+        for (size_t i = 0; i < lines.size(); ++i) {
+          const std::string fit = renderer.truncatedText(SMALL_FONT_ID, lines[i].c_str(), cardW - 24);
+          renderer.drawText(SMALL_FONT_ID, 36, y, fit.c_str(), true,
+                            i == 0 ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
+          y += lineH;
+        }
+      }
+    }
+  }
+
   // Make sleep screen dark unless light is selected in settings
   if (SETTINGS.sleepScreen != CrossPointSettings::SLEEP_SCREEN_MODE::LIGHT) {
     renderer.invertScreen();

@@ -625,6 +625,26 @@ m3ApiRawFunction(host_sys_has_plugin) {
   m3ApiReturn(0);
 }
 
+m3ApiRawFunction(host_sys_set_sleep_agenda) {
+  m3ApiReturnType(int32_t);
+  m3ApiGetArg(uint32_t, textPtr);
+  auto* app = hostOf(runtime);
+  if (!app->manifest().permStorage) m3ApiReturn(0);
+  char buf[513];
+  readGuestStr(runtime, textPtr, buf, sizeof(buf));
+  constexpr const char* kAgendaPath = "/.crosspoint/sleep-agenda.txt";
+  if (!buf[0]) {
+    Storage.remove(kAgendaPath);
+    m3ApiReturn(1);
+  }
+  HalFile f;
+  if (!Storage.openFileForWrite(kLogTag, kAgendaPath, f)) m3ApiReturn(0);
+  const size_t len = std::strlen(buf);
+  const size_t written = f.write(reinterpret_cast<const uint8_t*>(buf), len);
+  f.close();
+  m3ApiReturn(written == len ? 1 : 0);
+}
+
 m3ApiRawFunction(host_ui_keyboard_open) {
   m3ApiReturnType(int32_t);
   m3ApiGetArg(uint32_t, titlePtr);
@@ -947,6 +967,7 @@ M3Result linkXSlateApi(IM3Module mod) {
   if ((r = link("sys_leave", "v()", host_sys_leave))) return r;
   if ((r = link("sys_log", "v(i)", host_sys_log))) return r;
   if ((r = link("sys_has_plugin", "i(i)", host_sys_has_plugin))) return r;
+  if ((r = link("sys_set_sleep_agenda", "i(i)", host_sys_set_sleep_agenda))) return r;
   if ((r = link("ui_keyboard_open", "i(iiii)", host_ui_keyboard_open))) return r;
   if ((r = link("ui_keyboard_poll", "i(ii)", host_ui_keyboard_poll))) return r;
 
