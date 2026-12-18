@@ -633,7 +633,18 @@ m3ApiRawFunction(host_sys_set_sleep_agenda) {
   if (!app->manifest().permStorage) m3ApiReturn(0);
   char buf[513];
   readGuestStr(runtime, textPtr, buf, sizeof(buf));
-  constexpr const char* kAgendaPath = "/.crosspoint/sleep-agenda.txt";
+  // One file per app, /.crosspoint/sleep-agenda/<app id>.txt, so several apps can show a card on the sleep screen
+  // without overwriting each other. SleepActivity stacks the cards. An empty text removes the app's card.
+  std::string id = app->manifest().id;
+  for (char& c : id) {
+    const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' ||
+                    c == '-' || c == '_';
+    if (!ok) c = '_';
+  }
+  if (id.empty() || id[0] == '.') id.insert(0, "app");
+  Storage.mkdir("/.crosspoint/sleep-agenda", true);
+  const std::string agendaPath = "/.crosspoint/sleep-agenda/" + id + ".txt";
+  const char* kAgendaPath = agendaPath.c_str();
   if (!buf[0]) {
     Storage.remove(kAgendaPath);
     m3ApiReturn(1);

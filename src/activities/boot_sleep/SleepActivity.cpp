@@ -23,6 +23,7 @@
 #include <functional>
 #include <limits>
 #include <string>
+#include <vector>
 
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
@@ -746,6 +747,95 @@ void releaseSdFontCachesForDecode(const GfxRenderer& renderer) {
   }
 }
 
+// Optional generic sleep-screen agenda cards. Any app with the storage permission can write one with
+// sys_set_sleep_agenda(): /.crosspoint/sleep-agenda/<app id>.txt, up to 12 short lines (512 bytes), the first one bold.
+// A plain /.crosspoint/sleep-agenda.txt is still read too. Several cards are stacked from the bottom, in file name
+// order. The same cards are drawn on the default screens and, over the picture, on custom / cover pictures
+// (`backdrop` = white card so the text stays readable).
+struct AgendaCard {
+  std::vector<std::string> lines;
+  int x = 0, y = 0, w = 0, h = 0, lineH = 0;
+};
+
+bool readAgendaFile(const char* path, AgendaCard& card) {
+  HalFile agFile;
+  if (!Storage.openFileForRead("SLP", path, agFile)) return false;
+  char buf[513] = {};
+  const size_t n = agFile.read(reinterpret_cast<uint8_t*>(buf), 512);
+  agFile.close();
+  buf[n] = '\0';
+  const char* p = buf;
+  while (*p && card.lines.size() < 12) {
+    const char* nl = std::strchr(p, '\n');
+    std::string ln = nl ? std::string(p, static_cast<size_t>(nl - p)) : std::string(p);
+    while (!ln.empty() && (ln.back() == '\r' || ln.back() == ' ')) ln.pop_back();
+    if (!ln.empty()) card.lines.push_back(std::move(ln));
+    if (!nl) break;
+    p = nl + 1;
+  }
+  return !card.lines.empty();
+}
+
+// Loads every card that fits above `minY` (the rest are dropped), the first one at the bottom of the screen.
+bool loadAgendaCards(const GfxRenderer& renderer, const int pageWidth, const int pageHeight, const int minY,
+                     std::vector<AgendaCard>& cards) {
+  std::vector<std::string> paths;
+  paths.emplace_back("/.crosspoint/sleep-agenda.txt");
+  {
+    auto dir = Storage.open("/.crosspoint/sleep-agenda");
+    if (dir && dir.isDirectory()) {
+      std::vector<std::string> names;
+      char name[64];
+      for (auto f = dir.openNextFile(); f && names.size() < 8; f = dir.openNextFile()) {
+        if (f.isDirectory()) continue;
+        f.getName(name, sizeof(name));
+        const size_t len = std::strlen(name);
+        if (name[0] == '.' || len < 5 || std::strcmp(name + len - 4, ".txt") != 0) continue;
+        names.emplace_back(name);
+      }
+      std::sort(names.begin(), names.end());
+      for (const std::string& nm : names) paths.push_back("/.crosspoint/sleep-agenda/" + nm);
+    }
+  }
+  const int lineH = renderer.getLineHeight(SMALL_FONT_ID) + 4;
+  int bottom = pageHeight - 24;
+  for (const std::string& path : paths) {
+    AgendaCard card;
+    if (!readAgendaFile(path.c_str(), card)) continue;
+    card.lineH = lineH;
+    card.h = static_cast<int>(card.lines.size()) * lineH + 20;
+    card.w = pageWidth - 48;
+    card.x = 24;
+    card.y = bottom - card.h;
+    // A card that is too tall loses its last lines before it is dropped (never below one line).
+    while (card.y <= minY && card.lines.size() > 1) {
+      card.lines.pop_back();
+      card.h -= lineH;
+      card.y += lineH;
+    }
+    if (card.y <= minY) break;
+    bottom = card.y - 8;
+    cards.push_back(std::move(card));
+    if (cards.size() >= 4) break;
+  }
+  return !cards.empty();
+}
+
+void drawAgendaCard(const GfxRenderer& renderer, const AgendaCard& card, const bool backdrop) {
+  if (backdrop) renderer.fillRect(card.x, card.y, card.w, card.h, false);
+  renderer.drawRect(card.x, card.y, card.w, card.h, 2, true);
+  int y = card.y + 10;
+  for (size_t i = 0; i < card.lines.size(); ++i) {
+    const std::string fit = renderer.truncatedText(SMALL_FONT_ID, card.lines[i].c_str(), card.w - 24);
+    renderer.drawText(SMALL_FONT_ID, 36, y, fit.c_str(), true, i == 0 ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
+    y += card.lineH;
+  }
+}
+
+void drawAgendaCards(const GfxRenderer& renderer, const std::vector<AgendaCard>& cards, const bool backdrop) {
+  for (const AgendaCard& c : cards) drawAgendaCard(renderer, c, backdrop);
+}
+
 }  // namespace
 
 void SleepActivity::onEnter() {
@@ -918,39 +1008,9 @@ void SleepActivity::renderDefaultSleepScreen() const {
   renderer.drawCenteredText(UI_10_FONT_ID, pageHeight / 2 + 70, tr(STR_CROSSPLAY), true, EpdFontFamily::BOLD);
   renderer.drawCenteredText(SMALL_FONT_ID, pageHeight / 2 + 95, tr(STR_SLEEPING));
 
-  // Optional generic sleep-screen agenda written by calendar/productivity .xapp bundles
-  HalFile agFile;
-  if (Storage.openFileForRead("SLP", "/.crosspoint/sleep-agenda.txt", agFile)) {
-    char buf[513] = {};
-    const size_t n = agFile.read(reinterpret_cast<uint8_t*>(buf), 512);
-    agFile.close();
-    buf[n] = '\0';
-    std::vector<std::string> lines;
-    const char* p = buf;
-    while (*p && lines.size() < 6) {
-      const char* nl = std::strchr(p, '\n');
-      std::string ln = nl ? std::string(p, static_cast<size_t>(nl - p)) : std::string(p);
-      while (!ln.empty() && (ln.back() == '\r' || ln.back() == ' ')) ln.pop_back();
-      if (!ln.empty()) lines.push_back(std::move(ln));
-      if (!nl) break;
-      p = nl + 1;
-    }
-    if (!lines.empty()) {
-      const int lineH = renderer.getLineHeight(SMALL_FONT_ID) + 4;
-      const int cardH = static_cast<int>(lines.size()) * lineH + 20;
-      const int cardW = pageWidth - 48;
-      const int cardY = pageHeight - cardH - 24;
-      if (cardY > pageHeight / 2 + 122) {
-        renderer.drawRect(24, cardY, cardW, cardH, 2, true);
-        int y = cardY + 10;
-        for (size_t i = 0; i < lines.size(); ++i) {
-          const std::string fit = renderer.truncatedText(SMALL_FONT_ID, lines[i].c_str(), cardW - 24);
-          renderer.drawText(SMALL_FONT_ID, 36, y, fit.c_str(), true,
-                            i == 0 ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
-          y += lineH;
-        }
-      }
-    }
+  std::vector<AgendaCard> agenda;
+  if (loadAgendaCards(renderer, pageWidth, pageHeight, pageHeight / 2 + 122, agenda)) {
+    drawAgendaCards(renderer, agenda, false);
   }
 
   // Make sleep screen dark unless light is selected in settings
@@ -988,6 +1048,12 @@ void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap, const bool pre
     renderer.displayBuffer(kSleepClean);
     return;
   }
+
+  // The agenda card (if an app wrote one) goes over a full-screen picture, in the black/white frame; the gray
+  // passes below keep it clean.
+  std::vector<AgendaCard> agenda;
+  const bool hasAgenda = !preserveBackground && loadAgendaCards(renderer, pageWidth, pageHeight, 0, agenda);
+  if (hasAgenda) drawAgendaCards(renderer, agenda, true);
 
   if (!preserveBackground &&
       SETTINGS.sleepScreenCoverFilter == CrossPointSettings::SLEEP_SCREEN_COVER_FILTER::INVERTED_BLACK_AND_WHITE) {
@@ -1046,6 +1112,15 @@ void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap, const bool pre
       if (!renderer.drawBitmap(bitmap, x, y, pageWidth, pageHeight, cropX, cropY, preserveBackground)) {
         ready = false;
         break;
+      }
+      if (hasAgenda) {
+        // Absolute planes hold the final gray, so the card is drawn into them. In the other mode a plane only
+        // holds "make this pixel gray": clear it under the card so the picture's grays do not speckle it.
+        if (absolute) {
+          drawAgendaCards(renderer, agenda, true);
+        } else {
+          for (const AgendaCard& c : agenda) renderer.fillRect(c.x, c.y, c.w, c.h, true);
+        }
       }
       if (plane == GfxRenderer::GRAYSCALE_LSB)
         renderer.copyGrayscaleLsbBuffers();
