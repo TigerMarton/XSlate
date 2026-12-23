@@ -504,7 +504,7 @@ void autostartFromEnv(GfxRenderer& renderer, MappedInputManager& mappedInput) {
     LOG_ERR("SHELF", "Autostart: no item titled '%s'", wanted);
     return;
   }
-  LOG_INF("SHELF", "Autostart into %s", kFolders[folder].items[item].title);
+  LOG_INF("SHELF", "Autostart into %s", runtimeFolders[folder].items[item].title);
   openItem(folder, item, renderer, mappedInput);
 }
 
@@ -535,7 +535,7 @@ bool resumeFromWake(GfxRenderer& renderer, MappedInputManager& mappedInput) {
     return false;
   }
 
-  LOG_INF("SHELF", "Wake: resuming %s", kFolders[folder].items[item].title);
+  LOG_INF("SHELF", "Wake: resuming %s", runtimeFolders[folder].items[item].title);
   return openItem(folder, item, renderer, mappedInput);
 }
 

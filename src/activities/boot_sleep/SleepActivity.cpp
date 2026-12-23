@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <limits>
@@ -747,37 +748,129 @@ void releaseSdFontCachesForDecode(const GfxRenderer& renderer) {
   }
 }
 
-// Optional generic sleep-screen agenda cards. Any app with the storage permission can write one with
-// sys_set_sleep_agenda(): /.crosspoint/sleep-agenda/<app id>.txt, up to 12 short lines (512 bytes), the first one bold.
-// A plain /.crosspoint/sleep-agenda.txt is still read too. Several cards are stacked from the bottom, in file name
-// order. The same cards are drawn on the default screens and, over the picture, on custom / cover pictures
-// (`backdrop` = white card so the text stays readable).
-struct AgendaCard {
-  std::vector<std::string> lines;
-  int x = 0, y = 0, w = 0, h = 0, lineH = 0;
+// Optional generic sleep-screen cards. Any app with the storage permission can write one with
+// sys_set_sleep_agenda(): /.crosspoint/sleep-agenda/<app id>.txt, up to 24 lines and 1536 bytes.
+// A plain /.crosspoint/sleep-agenda.txt is still read too. Cards are drawn on the default screens and, over the
+// picture, on custom / cover pictures. See docs/sleep-agenda.md for the format:
+//   * an optional first line "@sleep key=value ..." sets size, pos, frame, align, title, panel, lines, order
+//   * line markers: "# " bold, "~ " small, "---" rule, a TAB puts the rest of the line at the right edge
+struct AgendaLine {
+  std::string left, right;
+  int font = SMALL_FONT_ID;
+  EpdFontFamily::Style style = EpdFontFamily::REGULAR;
+  bool rule = false;
 };
 
-bool readAgendaFile(const char* path, AgendaCard& card) {
+struct AgendaCard {
+  std::vector<AgendaLine> lines;
+  int x = 0, y = 0, w = 0, h = 0, pad = 10;
+  int order = 50;
+  bool top = false;      // pos=top (default bottom)
+  int frame = 0;         // 0 box, 1 none, 2 rule on the edge that faces the content
+  bool center = false;   // align=center
+  bool panel = true;     // panel=on|off: white panel behind the card on pictures
+  bool panelOn = false;  // decided at load: picture mode and panel not off
+  std::string name;
+};
+
+constexpr size_t kAgendaMaxBytes = 1536;
+constexpr size_t kAgendaMaxLines = 24;
+constexpr size_t kAgendaMaxCards = 6;
+
+int agendaLineHeight(const GfxRenderer& renderer, const AgendaLine& l) {
+  return l.rule ? 12 : renderer.getLineHeight(l.font) + 4;
+}
+
+int agendaFontFor(const std::string& v) {
+  if (v == "large") return UI_12_FONT_ID;
+  if (v == "medium") return UI_10_FONT_ID;
+  return SMALL_FONT_ID;
+}
+
+bool readAgendaFile(const char* path, AgendaCard& card, int& baseFont, size_t& maxLines, bool& boldTitle) {
   HalFile agFile;
   if (!Storage.openFileForRead("SLP", path, agFile)) return false;
-  char buf[513] = {};
-  const size_t n = agFile.read(reinterpret_cast<uint8_t*>(buf), 512);
+  std::string raw(kAgendaMaxBytes, '\0');
+  const size_t n = agFile.read(reinterpret_cast<uint8_t*>(&raw[0]), kAgendaMaxBytes);
   agFile.close();
-  buf[n] = '\0';
-  const char* p = buf;
-  while (*p && card.lines.size() < 12) {
-    const char* nl = std::strchr(p, '\n');
-    std::string ln = nl ? std::string(p, static_cast<size_t>(nl - p)) : std::string(p);
+  raw.resize(n);
+  baseFont = SMALL_FONT_ID;
+  maxLines = kAgendaMaxLines;
+  boldTitle = true;
+  std::vector<std::string> rows;
+  size_t pos = 0;
+  while (pos <= raw.size()) {
+    size_t nl = raw.find('\n', pos);
+    if (nl == std::string::npos) nl = raw.size();
+    std::string ln = raw.substr(pos, nl - pos);
     while (!ln.empty() && (ln.back() == '\r' || ln.back() == ' ')) ln.pop_back();
-    if (!ln.empty()) card.lines.push_back(std::move(ln));
-    if (!nl) break;
-    p = nl + 1;
+    rows.push_back(std::move(ln));
+    pos = nl + 1;
+  }
+  size_t first = 0;
+  while (first < rows.size() && rows[first].empty()) ++first;
+  if (first < rows.size() && rows[first].rfind("@sleep", 0) == 0) {
+    const std::string opts = rows[first].substr(6);
+    ++first;
+    size_t i = 0;
+    while (i < opts.size()) {
+      while (i < opts.size() && opts[i] == ' ') ++i;
+      size_t e = opts.find(' ', i);
+      if (e == std::string::npos) e = opts.size();
+      const std::string kv = opts.substr(i, e - i);
+      i = e;
+      const size_t eq = kv.find('=');
+      if (eq == std::string::npos) continue;
+      const std::string k = kv.substr(0, eq), v = kv.substr(eq + 1);
+      if (k == "size") baseFont = agendaFontFor(v);
+      else if (k == "pos") card.top = (v == "top");
+      else if (k == "frame") card.frame = v == "none" ? 1 : (v == "rule" ? 2 : 0);
+      else if (k == "align") card.center = (v == "center");
+      else if (k == "title") boldTitle = (v != "plain");
+      else if (k == "panel") card.panel = (v != "off");
+      else if (k == "lines") {
+        const int m = std::atoi(v.c_str());
+        if (m >= 1) maxLines = std::min<size_t>(static_cast<size_t>(m), kAgendaMaxLines);
+      } else if (k == "order") card.order = std::atoi(v.c_str());
+    }
+  }
+  bool firstLine = true;
+  for (size_t r = first; r < rows.size() && card.lines.size() < maxLines; ++r) {
+    std::string ln = rows[r];
+    if (ln.empty()) continue;
+    AgendaLine l;
+    l.font = baseFont;
+    bool marked = false;
+    if (ln.size() >= 3 && ln.find_first_not_of('-') == std::string::npos) {
+      l.rule = true;
+      marked = true;
+    } else if (ln.rfind("# ", 0) == 0) {
+      l.style = EpdFontFamily::BOLD;
+      ln = ln.substr(2);
+      marked = true;
+    } else if (ln.rfind("~ ", 0) == 0) {
+      l.font = SMALL_FONT_ID;
+      ln = ln.substr(2);
+      marked = true;
+    }
+    if (!l.rule) {
+      const size_t tab = ln.find('\t');
+      if (tab != std::string::npos) {
+        l.right = ln.substr(tab + 1);
+        ln.resize(tab);
+      }
+      l.left = ln;
+      if (firstLine && !marked && boldTitle) l.style = EpdFontFamily::BOLD;
+    }
+    firstLine = false;
+    card.lines.push_back(std::move(l));
   }
   return !card.lines.empty();
 }
 
-// Loads every card that fits above `minY` (the rest are dropped), the first one at the bottom of the screen.
-bool loadAgendaCards(const GfxRenderer& renderer, const int pageWidth, const int pageHeight, const int minY,
+// Loads every card that fits (the rest are dropped). Bottom cards stack up from the bottom, top cards down from the
+// top; on the default screen they keep clear of the logo. `picture` = drawn over a picture (white panel behind).
+bool loadAgendaCards(const GfxRenderer& renderer, const int pageWidth, const int pageHeight, const bool picture,
                      std::vector<AgendaCard>& cards) {
   std::vector<std::string> paths;
   paths.emplace_back("/.crosspoint/sleep-agenda.txt");
@@ -797,38 +890,77 @@ bool loadAgendaCards(const GfxRenderer& renderer, const int pageWidth, const int
       for (const std::string& nm : names) paths.push_back("/.crosspoint/sleep-agenda/" + nm);
     }
   }
-  const int lineH = renderer.getLineHeight(SMALL_FONT_ID) + 4;
-  int bottom = pageHeight - 24;
+  std::vector<AgendaCard> all;
   for (const std::string& path : paths) {
     AgendaCard card;
-    if (!readAgendaFile(path.c_str(), card)) continue;
-    card.lineH = lineH;
-    card.h = static_cast<int>(card.lines.size()) * lineH + 20;
+    int baseFont;
+    size_t maxLines;
+    bool boldTitle;
+    if (!readAgendaFile(path.c_str(), card, baseFont, maxLines, boldTitle)) continue;
+    card.name = path;
+    all.push_back(std::move(card));
+  }
+  std::stable_sort(all.begin(), all.end(), [](const AgendaCard& a, const AgendaCard& b) { return a.order < b.order; });
+
+  const int topLimit = picture ? 0 : pageHeight / 2 - 70;      // default screen: above the logo
+  const int bottomLimit = picture ? 0 : pageHeight / 2 + 122;  // default screen: below the logo text
+  int topY = 24, botY = pageHeight - 24;
+  for (AgendaCard& card : all) {
+    card.pad = card.frame == 1 ? 6 : 10;
     card.w = pageWidth - 48;
     card.x = 24;
-    card.y = bottom - card.h;
+    card.panelOn = picture && card.panel;
+    int sum = 0;
+    for (const AgendaLine& l : card.lines) sum += agendaLineHeight(renderer, l);
+    card.h = sum + 2 * card.pad;
+    const int avail = card.top ? (picture ? botY - 8 : topLimit) - topY : botY - (picture ? topY + 8 : bottomLimit);
     // A card that is too tall loses its last lines before it is dropped (never below one line).
-    while (card.y <= minY && card.lines.size() > 1) {
+    while (card.h >= avail && card.lines.size() > 1) {
+      card.h -= agendaLineHeight(renderer, card.lines.back());
       card.lines.pop_back();
-      card.h -= lineH;
-      card.y += lineH;
     }
-    if (card.y <= minY) break;
-    bottom = card.y - 8;
+    if (card.h >= avail) continue;
+    if (card.top) {
+      card.y = topY;
+      topY += card.h + 8;
+    } else {
+      card.y = botY - card.h;
+      botY = card.y - 8;
+    }
     cards.push_back(std::move(card));
-    if (cards.size() >= 4) break;
+    if (cards.size() >= kAgendaMaxCards) break;
   }
   return !cards.empty();
 }
 
 void drawAgendaCard(const GfxRenderer& renderer, const AgendaCard& card, const bool backdrop) {
-  if (backdrop) renderer.fillRect(card.x, card.y, card.w, card.h, false);
-  renderer.drawRect(card.x, card.y, card.w, card.h, 2, true);
-  int y = card.y + 10;
-  for (size_t i = 0; i < card.lines.size(); ++i) {
-    const std::string fit = renderer.truncatedText(SMALL_FONT_ID, card.lines[i].c_str(), card.w - 24);
-    renderer.drawText(SMALL_FONT_ID, 36, y, fit.c_str(), true, i == 0 ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
-    y += card.lineH;
+  if (backdrop && card.panelOn) renderer.fillRect(card.x, card.y, card.w, card.h, false);
+  if (card.frame == 0) {
+    renderer.drawRect(card.x, card.y, card.w, card.h, 2, true);
+  } else if (card.frame == 2) {
+    const int ly = card.top ? card.y + card.h - 2 : card.y;
+    renderer.drawLine(card.x, ly, card.x + card.w, ly, 2, true);
+  }
+  const int left = card.x + 12, inner = card.w - 24;
+  int y = card.y + card.pad;
+  for (const AgendaLine& l : card.lines) {
+    if (l.rule) {
+      renderer.drawLine(left, y + 6, left + inner, y + 6, true);
+      y += agendaLineHeight(renderer, l);
+      continue;
+    }
+    int rightW = 0;
+    if (!l.right.empty()) {
+      const std::string fitR = renderer.truncatedText(l.font, l.right.c_str(), inner / 2, l.style);
+      rightW = renderer.getTextWidth(l.font, fitR.c_str(), l.style);
+      renderer.drawText(l.font, left + inner - rightW, y, fitR.c_str(), true, l.style);
+      rightW += 8;
+    }
+    const std::string fit = renderer.truncatedText(l.font, l.left.c_str(), inner - rightW, l.style);
+    int tx = left;
+    if (card.center && l.right.empty()) tx = left + (inner - renderer.getTextWidth(l.font, fit.c_str(), l.style)) / 2;
+    renderer.drawText(l.font, tx, y, fit.c_str(), true, l.style);
+    y += agendaLineHeight(renderer, l);
   }
 }
 
@@ -1009,7 +1141,7 @@ void SleepActivity::renderDefaultSleepScreen() const {
   renderer.drawCenteredText(SMALL_FONT_ID, pageHeight / 2 + 95, tr(STR_SLEEPING));
 
   std::vector<AgendaCard> agenda;
-  if (loadAgendaCards(renderer, pageWidth, pageHeight, pageHeight / 2 + 122, agenda)) {
+  if (loadAgendaCards(renderer, pageWidth, pageHeight, false, agenda)) {
     drawAgendaCards(renderer, agenda, false);
   }
 
@@ -1052,7 +1184,7 @@ void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap, const bool pre
   // The agenda card (if an app wrote one) goes over a full-screen picture, in the black/white frame; the gray
   // passes below keep it clean.
   std::vector<AgendaCard> agenda;
-  const bool hasAgenda = !preserveBackground && loadAgendaCards(renderer, pageWidth, pageHeight, 0, agenda);
+  const bool hasAgenda = !preserveBackground && loadAgendaCards(renderer, pageWidth, pageHeight, true, agenda);
   if (hasAgenda) drawAgendaCards(renderer, agenda, true);
 
   if (!preserveBackground &&
@@ -1119,7 +1251,8 @@ void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap, const bool pre
         if (absolute) {
           drawAgendaCards(renderer, agenda, true);
         } else {
-          for (const AgendaCard& c : agenda) renderer.fillRect(c.x, c.y, c.w, c.h, true);
+          for (const AgendaCard& c : agenda)
+            if (c.panelOn) renderer.fillRect(c.x, c.y, c.w, c.h, true);
         }
       }
       if (plane == GfxRenderer::GRAYSCALE_LSB)

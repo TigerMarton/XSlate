@@ -631,8 +631,9 @@ m3ApiRawFunction(host_sys_set_sleep_agenda) {
   m3ApiGetArg(uint32_t, textPtr);
   auto* app = hostOf(runtime);
   if (!app->manifest().permStorage) m3ApiReturn(0);
-  char buf[513];
-  readGuestStr(runtime, textPtr, buf, sizeof(buf));
+  std::string text(1537, '\0');
+  readGuestStr(runtime, textPtr, &text[0], text.size());
+  text.resize(std::strlen(text.c_str()));
   // One file per app, /.crosspoint/sleep-agenda/<app id>.txt, so several apps can show a card on the sleep screen
   // without overwriting each other. SleepActivity stacks the cards. An empty text removes the app's card.
   std::string id = app->manifest().id;
@@ -645,14 +646,14 @@ m3ApiRawFunction(host_sys_set_sleep_agenda) {
   Storage.mkdir("/.crosspoint/sleep-agenda", true);
   const std::string agendaPath = "/.crosspoint/sleep-agenda/" + id + ".txt";
   const char* kAgendaPath = agendaPath.c_str();
-  if (!buf[0]) {
+  if (text.empty()) {
     Storage.remove(kAgendaPath);
     m3ApiReturn(1);
   }
   HalFile f;
   if (!Storage.openFileForWrite(kLogTag, kAgendaPath, f)) m3ApiReturn(0);
-  const size_t len = std::strlen(buf);
-  const size_t written = f.write(reinterpret_cast<const uint8_t*>(buf), len);
+  const size_t len = text.size();
+  const size_t written = f.write(reinterpret_cast<const uint8_t*>(text.data()), len);
   f.close();
   m3ApiReturn(written == len ? 1 : 0);
 }
